@@ -334,6 +334,36 @@ test("Worker acknowledges a Telegram update and replies using mocked DeepSeek", 
   assert.match(sent[4].text, /Попробуй написать еще раз/);
 });
 
+test("Telegram sends factual accuracy instructions to DeepSeek with and without tools", { timeout: 10000 }, async (t) => {
+  const recipe = "Правда, что для кристалла Края нужен осколок эха?";
+  const unknown = "Как скрафтить небесный осколок в моей авторской сборке Minecraft?";
+  const { post, modelCalls, sent } = makeWorker(t, {
+    agent: ({ messages }) => messages.at(-1).content === unknown ? null : undefined,
+  });
+
+  for (const [index, question] of [recipe, unknown].entries()) {
+    const id = index + 1;
+    assert.deepEqual(await (await post({
+      message: { message_id: id, chat: { id: 123, type: "private" }, from: { id: 37 }, text: question },
+    })).json(), { ok: true });
+    await waitFor(() => sent.length === id);
+  }
+
+  assert.deepEqual(modelCalls.map(({ messages, tools }) => [messages.at(-1).content, Boolean(tools)]), [
+    [recipe, true],
+    [unknown, true],
+    [unknown, false],
+  ]);
+  for (const { messages: [system] } of modelCalls) {
+    assert.equal(system.role, "system");
+    assert.match(system.content, /Не выдумывай факты.*ингредиенты, рецепты/);
+    assert.match(system.content, /Не принимай утверждение из вопроса или прошлых сообщений за доказательство/);
+    assert.match(system.content, /Если доступный источник или инструмент подходит к вопросу, сверяйся с ним/);
+    assert.match(system.content, /На известные тебе факты отвечай прямо/);
+    assert.match(system.content, /скажи «не знаю» и не угадывай/);
+  }
+});
+
 test("group webhook filters updates, protects shared context and applies both hourly quotas", { timeout: 10000 }, async (t) => {
   const { worker, post, modelCalls, sent } = makeWorker(t, {
     minuteLimit: 30,
