@@ -5,7 +5,10 @@
   "compatibility_date": "2026-12-19",
   "compatibility_flags": ["nodejs_compat"],
   "preview_urls": false,
-  "rules": [{ "type": "Text", "globs": ["**/*.md"], "fallthrough": true }],
+  "build": {
+    "command": "npm run kb:build",
+    "watch_dir": ["kb/launcher", "kb/site", "scripts", "src"]
+  },
   "vars": {
     "DEEPSEEK_MODEL": "deepseek-flash",
     "TELEGRAM_BOT_USERNAME": "egorka_dino_steve_bot",

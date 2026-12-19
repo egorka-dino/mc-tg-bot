@@ -3,17 +3,17 @@ import { readdirSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Miniflare, Response } from "miniflare";
-import { renderIndex } from "../scripts/kb-files.js";
+import { INDEX_FILE, renderSearchIndex } from "../scripts/kb-build.js";
 
 test("MC World answers retrieve matching text and handle an empty search", { timeout: 10000 }, async (t) => {
   const cases = [
     ["Как установить MC World Launcher на Windows?", "launcher/install.md", "Скачай установщик для Windows."],
     ["Как войти на сервер в лаунчере?", "launcher/play.md", "Лаунчер разбудит сервер перед входом."],
     ["Как скачать шейдеры в лаунчере?", "launcher/mods.md", "Для шейдеров лаунчер добавит Iris."],
-    ["Как сделать пластинку в Мастерской?", "site/workshop.md", "Для пластинки скачай и ресурспак, и датапак."],
-    ["Как снять плащ в гардеробе лаунчера?", "site/profile.md", "В гардеробе выбери «Без плаща»."],
-    ["Как играть в браузере на сайте MC World?", "site/browser-play.md", "Сохрани мир через Save and Quit to Title."],
-    ["Лаунчер пишет: не нашли Java", "launcher/troubleshooting.md", "В настройках Java выбери «Автоматически»."],
+    ["Как сделать пластинку в Мастерской?", "site/workshop.md", "В Мастерской для пластинки скачай и ресурспак, и датапак."],
+    ["Как снять плащ в гардеробе?", "site/profile.md", "Чтобы снять плащ, в гардеробе выбери «Без плаща»."],
+    ["Как играть в браузере на сайте MC World?", "site/browser-play.md", "Открой игру в браузере. Сохрани мир через Save and Quit to Title."],
+    ["Лаунчер пишет: не нашли Java", "launcher/troubleshooting.md", "Если не нашли Java, в настройках выбери «Автоматически»."],
     ["Где таймер в лаунчере?", "launcher/timer.md", "Таймер показывает длительность игры."],
   ];
   const knowledge = Object.fromEntries(cases.map(([, path, excerpt]) => [
@@ -115,22 +115,11 @@ test("wishes are sanitized, moderated privately, and published only after approv
 });
 
 function knowledgeModules(fixtures) {
-  const directory = new URL("../kb/", import.meta.url);
-  const index = { type: "ESModule", path: fileURLToPath(new URL("articles.js", directory)) };
-  if (fixtures) {
-    return [
-      { ...index, contents: renderIndex(Object.keys(fixtures)) },
-      ...Object.entries(fixtures).map(([name, contents]) => ({
-        type: "Text", path: fileURLToPath(new URL(name, directory)), contents,
-      })),
-    ];
-  }
-  return [
-    index,
-    ...["launcher", "site"].flatMap((project) =>
-      readdirSync(new URL(project + "/", directory)).filter((name) => name.endsWith(".md"))
-        .map((name) => ({ type: "Text", path: fileURLToPath(new URL(`${project}/${name}`, directory)) }))),
-  ];
+  return [{
+    type: "ESModule",
+    path: fileURLToPath(new URL("../kb/" + INDEX_FILE, import.meta.url)),
+    contents: renderSearchIndex(Object.entries(fixtures ?? {})).code,
+  }];
 }
 
 function makeWorker(t, options = {}) {
@@ -221,6 +210,7 @@ test("Worker acknowledges a Telegram update and replies using mocked DeepSeek", 
   const kv = await worker.getKVNamespace("BOT_KV");
   await waitFor(async () => (await kv.get("conversation:123")) !== null);
   assert.equal(modelCalls[0].model, "deepseek-flash");
+  assert.doesNotMatch(modelCalls[0].messages[0].content, /MC World/);
   assert.match(modelCalls[0].messages.at(-1).content, /\[ссылка скрыта\]/);
   assert.equal(sent[0].text, "Построй дом из дуба.");
   assert.equal(sent[0].reply_parameters.message_id, 7);
