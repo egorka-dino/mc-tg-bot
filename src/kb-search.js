@@ -1,13 +1,15 @@
-import { normalize, queryTermGroups, tokenize } from "./kb-terms.js";
+import { MC_WORLD_ACCOUNT, RELEASE_NOTES, normalize, queryTermGroups, tokenize } from "./kb-terms.js";
 
 export const MAX_CONTEXT_LENGTH = 2_500;
 const MAX_CHUNKS = 4;
 const PROJECT_BOOST = 1.2;
 const PRODUCT_WORDS = /(?<![\p{L}\p{N}])(?:mc[\s-]*world|launcher|лаунчер\p{L}*|сайт\p{L}*)(?![\p{L}\p{N}])/gu;
 const PRODUCT_AREAS = /(?<![\p{L}\p{N}])(?:мастерск\p{L}*|гардероб\p{L}*)(?![\p{L}\p{N}])/u;
-const COMMON_ACTIONS = new Set(tokenize("загрузка играть открыть войти сделать выбрать нажать найти изменить"));
+const COMMON_ACTIONS = new Set(tokenize("загрузка играть открыть войти сделать выбрать нажать найти изменить кнопка посмотреть"));
 const GAME_NAMES = new Set(tokenize("Minecraft майнкрафт Java Edition"));
-const [download] = tokenize("загрузка");
+const [download, signIn, releaseNotes] = tokenize("загрузка вход что нового");
+const RELEASE_HEADING = /^(?:что (?:нового|изменилось|добавили)(?:\s+в\s|[?!]?\s*$)|(?:список|истори[яию]) изменений|чейнджлог|changelog)/u;
+const NAVIGATION_REQUEST = /(?<![\p{L}\p{N}])(?:где|куда|кнопк\p{L}*|посмотреть|прочитать|найти)(?![\p{L}\p{N}])/u;
 const EMPTY_RESULT = { aboutProduct: false, chunks: [] };
 
 function oneEditAway(left, right) {
@@ -47,9 +49,13 @@ export function createKnowledgeSearch({ documents, chunks, averageLength, postin
     const site = productWords.some((word) => word.startsWith("сайт"));
     const explicit = productWords.length > 0 || PRODUCT_AREAS.test(query);
     const project = launcher === site ? "" : launcher ? "launcher/" : "site/";
-    const terms = queryTermGroups(query.replace(PRODUCT_WORDS, " ")).slice(0, 32);
+    const account = query.match(MC_WORLD_ACCOUNT)?.[0] ?? "";
+    const terms = queryTermGroups(query.replace(MC_WORLD_ACCOUNT, " ").replace(PRODUCT_WORDS, " ") + " " + account)
+      .slice(0, 32);
     if (!terms.length) return explicit ? { aboutProduct: true, chunks: [] } : EMPTY_RESULT;
-    const meaningfulTerms = terms.filter(([term]) => !COMMON_ACTIONS.has(term)).length;
+    const isMeaningful = (term) => !COMMON_ACTIONS.has(term) || (explicit && term === signIn);
+    const meaningfulTerms = terms.filter(([term]) => isMeaningful(term)).length;
+    const wantsReleaseNotes = explicit && query.search(RELEASE_NOTES) !== -1 && !NAVIGATION_REQUEST.test(query);
 
     const candidates = new Map();
     for (const [queryTerm, forms] of terms) {
@@ -66,13 +72,14 @@ export function createKnowledgeSearch({ documents, chunks, averageLength, postin
         if (!Object.hasOwn(postings, term)) continue;
         const row = postings[term];
         const frequency = row.length / 3;
-        const idf = Math.log1p((chunks.length - frequency + 0.5) / (frequency + 0.5));
+        // Even a term common to all chunks can be useful in a small snapshot.
+        const idf = Math.max(0.65, Math.log1p((chunks.length - frequency + 0.5) / (frequency + 0.5)));
         for (let i = 0; i < row.length; i += 3) {
           const [id, count, heading] = [row[i], row[i + 1], row[i + 2]];
           const length = chunks[id][3];
           const tf = count + 1.8 * heading;
-          const bm25 = idf * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * length / (averageLength || 1)));
-          const score = bm25 * similarity;
+          const bm25 = idf * tf * 2.2 / (tf + 1.2 * (0.6 + 0.4 * length / (averageLength || 1)));
+          const score = bm25 * similarity * (isMeaningful(queryTerm) ? 1 : 0.65) * (count && heading ? 1.3 : 1);
           const previous = byChunk.get(id);
           if (!previous || score > previous.score) byChunk.set(id, { score, term, similarity, heading });
         }
@@ -90,18 +97,27 @@ export function createKnowledgeSearch({ documents, chunks, averageLength, postin
     const ranked = [];
     for (const [id, matches] of candidates) {
       const hits = [...matches.values()];
-      const meaningful = hits.filter(({ queryTerm }) => !COMMON_ACTIONS.has(queryTerm));
-      const score = hits.reduce((sum, hit) => sum + hit.score, 0) * (chunks[id][4] ? 1.2 : 1);
-      if (meaningful.length < meaningfulTerms * 0.8) continue;
-      const downloadHeading = terms.length === 1 && terms[0][0] === download && hits[0].heading;
+      const meaningful = hits.filter(({ queryTerm }) => isMeaningful(queryTerm));
+      const [documentId, section, , , faq] = chunks[id];
+      const [path, title] = documents[documentId];
+      // Instructions to open the release notes do not contain the changes themselves.
+      if (wantsReleaseNotes && (!matches.has(releaseNotes)
+        || ![title, ...section.split(" / ")].some((heading) => RELEASE_HEADING.test(normalize(heading))))) continue;
+
+      const score = hits.reduce((sum, hit) => sum + hit.score, 0);
       if (explicit) {
-        if ((!meaningful.length && !downloadHeading) || score < 0.7) continue;
+        const supportedAction = meaningfulTerms === 0 && hits.some(({ queryTerm, heading }) =>
+          heading && queryTerm === download);
+        const strongTopic = meaningfulTerms === 1 && meaningful.some(({ similarity, heading }) =>
+          similarity === 1 || (similarity >= 0.8 && heading));
+        if ((!supportedAction && meaningful.length < 2 && !strongTopic && !wantsReleaseNotes) || score < 0.9) continue;
       } else {
         const distinct = meaningful.filter(({ queryTerm }) => !GAME_NAMES.has(queryTerm));
         if (distinct.length < 2 || !distinct.some(({ similarity }) => similarity === 1) || score < 3.2) continue;
       }
-      const path = documents[chunks[id][0]][0];
-      ranked.push({ id, score: project && path.startsWith(project) ? score * PROJECT_BOOST : score });
+      const coverage = meaningful.length / (meaningfulTerms || 1);
+      ranked.push({ id, score: score * (1 + 0.3 * coverage) * (faq ? 1.2 : 1)
+        * (project && path.startsWith(project) ? PROJECT_BOOST : 1) });
     }
     ranked.sort((a, b) => b.score - a.score || a.id - b.id);
 
