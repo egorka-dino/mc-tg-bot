@@ -28,6 +28,8 @@ curl -fsS http://localhost:8787/telegram \
 
 ## Миграция и первый деплой
 
+Рабочий адрес бота в Cloudflare Workers: https://mc-tg-bot.mcworld.workers.dev.
+
 1. Создайте KV в своём аккаунте через `npx wrangler kv namespace create BOT_KV`. Замените нулевой ID в [wrangler.jsonc](wrangler.jsonc) на ID KV, задайте реальный `TELEGRAM_BOT_USERNAME` без `@` и добавьте изменения конфигурации в `main`. Для группы проверьте доставку упоминаний в BotFather через `/setprivacy`.
 2. В игнорируемом Git файле `.env.production.local` задайте `DEEPSEEK_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` и отдельный `MCP_BEARER_TOKEN`. При необходимости добавьте `TELEGRAM_ADMIN_IDS` со списком ID через запятую. Секрет вебхука должен содержать только буквы ASCII, цифры, дефис или подчёркивание.
 3. Выполните `npx wrangler deploy --secrets-file .env.production.local` и проверьте `GET /` по HTTPS-адресу Worker. Для следующих запусков из GitHub задайте секреты репозитория `CLOUDFLARE_API_TOKEN` и `CLOUDFLARE_ACCOUNT_ID`, затем запускайте workflow **Cloudflare Worker** вручную с `main`. PR запускает тесты и dry-run.
