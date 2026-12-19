@@ -6,6 +6,10 @@ Respond to private text and captions. In groups respond only to direct mentions,
 
 Run `npm ci`, `npm test`, and `npm start` for local development. The smoke test uses local KV and fake Telegram and DeepSeek responses. Keep live credentials out of Git, including `.env` and `.dev.vars` files. Use `.env.example` for names only.
 
-Configure `BOT_KV`, `DEEPSEEK_MODEL` and `TELEGRAM_BOT_USERNAME` in `wrangler.jsonc`. Production secrets are `DEEPSEEK_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` and `MCP_BEARER_TOKEN`. Set `TELEGRAM_ADMIN_IDS` for private admin commands. Keep provider calls, text cleaning, and KV operations shared between routes.
+Configure `BOT_KV`, `DEEPSEEK_MODEL` and `TELEGRAM_BOT_USERNAME` in `wrangler.jsonc`. Production secrets are `DEEPSEEK_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `MCP_BEARER_TOKEN`, and `GITHUB_TOKEN`. Set `TELEGRAM_ADMIN_IDS` for private admin commands. Keep provider calls, text cleaning, and KV operations shared between routes.
 
 See [README.md](README.md) for deployment and webhook configuration. If group mentions do not reach the webhook, check BotFather privacy mode with `/setprivacy`.
+
+## Ведение базы знаний
+
+`kb/launcher/`, `kb/site/` и `kb/articles.js` — сгенерированный снимок. Исходники живут в `docs/user-guide/` репозиториев лаунчера и сайта. Правь статьи только там, в том же PR, где меняется поведение для игрока. Синхронизация, метаданные и проверка описаны в [kb/README.md](kb/README.md).

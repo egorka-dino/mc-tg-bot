@@ -1,7 +1,10 @@
-import { clearWishes, loadWishes, saveWish } from "./storage.js";
+import { clearWishes, getWish, loadPendingWishes, updateWish } from "./storage.js";
+import { publishWish } from "./github.js";
+import { collectWish, WISH_SAVED } from "./wishes.js";
 import { isGroup } from "./addressing.js";
 import { groupHelp, groupListText } from "./groups.js";
-import { MAX_WISH_LENGTH, sanitizeText, trimTelegramMessage } from "./text.js";
+
+const activeDecisions = new Set();
 
 export async function handleCommand(env, message, text) {
   const parsedCommand = parseCommand(text);
@@ -22,12 +25,9 @@ export async function handleCommand(env, message, text) {
     return handleMyIdCommand(message);
   }
 
-  if (parsedCommand.command === "/wishes") {
-    return handleListWishesCommand(env, message);
-  }
-
-  if (parsedCommand.command === "/clear_wishes") {
-    return handleClearWishesCommand(env, message);
+  if (["/wishes", "/approve", "/reject", "/clear_wishes"].includes(parsedCommand.command)) {
+    const answer = await handleWishAdmin(env, message, parsedCommand);
+    return { handled: true, command: parsedCommand.command, answer };
   }
 
   if (parsedCommand.command === "/groups") {
@@ -42,7 +42,7 @@ export async function handleCommand(env, message, text) {
       command: parsedCommand.command,
       answer: isGroup(message.chat) ? groupHelp(env) :
         "Привет! Я помогу с постройками, крафтом и другими вопросами про Minecraft. " +
-        "Напиши вопрос после /mc или /minecraft. Есть идея для сайта? Напиши /wish и своё пожелание.",
+        "Напиши вопрос после /mc или /minecraft. Есть идея для лаунчера или сайта? Напиши /wish и своё пожелание.",
     };
   }
 
@@ -95,105 +95,83 @@ function handleMyIdCommand(message) {
   };
 }
 
-async function handleWishCommand(env, message, parsedCommand) {
-  const wishText = sanitizeText(parsedCommand.args, MAX_WISH_LENGTH);
-
-  if (!wishText) {
-    return {
-      handled: true,
-      command: parsedCommand.command,
-      answer: "Напиши пожелание после команды: /wish хочу карту сервера на сайте",
-    };
+async function handleWishCommand(env, message, { args }) {
+  let answer = "Напиши пожелание после команды: /wish хочу карту сервера на сайте";
+  if (args) {
+    try {
+      if (await collectWish(env, args, message.from, { explicit: true })) answer = WISH_SAVED;
+    } catch {
+      console.warn("Explicit wish collection failed");
+      answer = "Сейчас не получилось записать пожелание. Попробуй ещё раз через минутку.";
+    }
   }
-
-  const saved = await saveWish(env, message, wishText);
-
-  return {
-    handled: true,
-    command: parsedCommand.command,
-    answer: saved
-      ? "Спасибо! Я записал пожелание для сайта и покажу его только администратору."
-      : "Сейчас не могу записать пожелание: попробуй еще раз через минутку.",
-  };
+  return { handled: true, command: "/wish", answer };
 }
 
-async function handleListWishesCommand(env, message) {
-  if (!isAdmin(env, message?.from?.id)) {
-    return {
-      handled: true,
-      command: "/wishes",
-      answer: "Эта команда доступна только администратору.",
-    };
+async function handleWishAdmin(env, message, { command, args }) {
+  if (!isAdmin(env, message.from?.id)) return "Эта команда доступна только администратору.";
+  if (message.chat.type !== "private") return "Напиши эту команду мне в личном чате.";
+
+  if (command === "/wishes") {
+    const wishes = await loadPendingWishes(env);
+    return wishes.length
+      ? "Черновики пожеланий:\n\n" + wishes.map(({ id, project, title, summary }) =>
+        `${id} · ${project}\n${title}\n${summary}`).reduce((list, line) => {
+        if (list.length + line.length < 3800) return list + line + "\n\n";
+        return list;
+      }, "").trim()
+      : "Пока нет черновиков пожеланий.";
   }
 
-  if (message?.chat?.type !== "private") {
-    return {
-      handled: true,
-      command: "/wishes",
-      answer: "Чтобы пожелания увидел только администратор, напиши эту команду мне в личном чате.",
-    };
-  }
-
-  const wishes = await loadWishes(env);
-
-  return {
-    handled: true,
-    command: "/wishes",
-    answer: formatWishes(wishes),
-  };
-}
-
-async function handleClearWishesCommand(env, message) {
-  if (!isAdmin(env, message?.from?.id)) {
-    return {
-      handled: true,
-      command: "/clear_wishes",
-      answer: "Эта команда доступна только администратору.",
-    };
-  }
-
-  if (message?.chat?.type !== "private") {
-    return {
-      handled: true,
-      command: "/clear_wishes",
-      answer: "Чтобы управлять пожеланиями без лишних глаз, напиши эту команду мне в личном чате.",
-    };
-  }
-
-  const cleared = await clearWishes(env);
-
-  return {
-    handled: true,
-    command: "/clear_wishes",
-    answer: cleared
+  if (command === "/clear_wishes") {
+    if (activeDecisions.size) return "Дождись завершения текущего одобрения.";
+    return await clearWishes(env)
       ? "Готово, список пожеланий очищен."
-      : "Не получилось очистить пожелания: попробуй еще раз через минутку.",
-  };
-}
-
-function formatWishes(wishes) {
-  if (wishes.length === 0) {
-    return "Пока нет сохраненных пожеланий для сайта.";
+      : "Не получилось очистить пожелания. Попробуй ещё раз через минутку.";
   }
 
-  const lines = wishes.map((wish, index) => {
-    const createdAt = formatWishDate(wish.createdAt);
-    const source = wish.fromId ? `, user ${wish.fromId}` : "";
-
-    return `${index + 1}. ${wish.text}\n   ${createdAt}${source}`;
-  });
-
-  return trimTelegramMessage(`Пожелания для сайта:\n\n${lines.join("\n\n")}`);
-}
-
-function formatWishDate(value) {
-  const date = new Date(value);
-
-  if (Number.isNaN(date.getTime())) {
-    return "дата неизвестна";
+  const match = args.match(/^(\d{23})(?:\s+(launcher|site))?$/u);
+  if (!match || (command === "/reject" && match[2])) {
+    return command === "/approve"
+      ? "Напиши /approve <номер>. Для проекта unknown добавь launcher или site."
+      : "Напиши /reject <номер>.";
   }
 
-  return date.toISOString().slice(0, 16).replace("T", " ");
+  const [, id, target] = match;
+  if (activeDecisions.has(id)) return "Этот черновик уже обрабатывается.";
+  activeDecisions.add(id);
+  try {
+    const wish = await getWish(env, id);
+    if (!wish) return "Черновик не найден. Посмотри номера в /wishes.";
+    if (wish.status === "approved") return `Пожелание уже одобрено: ${wish.issueUrl}`;
+    if (wish.status === "rejected") return "Пожелание уже отклонено.";
+
+    if (command === "/reject") {
+      await updateWish(env, id, { ...wish, status: "rejected" });
+      return "Пожелание отклонено.";
+    }
+
+    if (wish.project !== "unknown" && target && target !== wish.project) {
+      return `В этом черновике уже выбран проект ${wish.project}. Одобри его командой /approve ${id}.`;
+    }
+    const project = wish.project === "unknown" ? target : wish.project;
+    if (!project) return `Укажи проект: /approve ${id} launcher или /approve ${id} site.`;
+    if (!env.GITHUB_TOKEN) return "Для публикации пожеланий нужно настроить секрет GITHUB_TOKEN.";
+
+    const issue = await publishWish(env, id, wish, project);
+    try {
+      await updateWish(env, id, { ...wish, project, status: "approved", issueUrl: issue.url });
+    } catch {
+      console.warn("Issue published but KV status update failed");
+      return `Задача в GitHub: ${issue.url}\nСтатус черновика не обновился. Повтори /approve с тем же проектом.`;
+    }
+    return issue.duplicate ? `Подходящая задача уже есть: ${issue.url}` : `Создал задачу: ${issue.url}`;
+  } catch (error) {
+    console.warn("Wish decision failed", error.name);
+    return "Не получилось обработать пожелание. Попробуй ещё раз через минутку.";
+  } finally {
+    activeDecisions.delete(id);
+  }
 }
 
 function isAdmin(env, userId) {

@@ -7,6 +7,7 @@ import { createMinecraftAnswer } from "./model.js";
 import { matchesSecret } from "./security.js";
 import { loadHistory, saveHistory } from "./storage.js";
 import { sanitizeGroupText } from "./text.js";
+import { collectWish, WISH_SAVED } from "./wishes.js";
 
 const FALLBACK = "Ой, у меня сейчас лаг, как на сервере с дождем. Попробуй написать еще раз через минутку!";
 
@@ -73,7 +74,7 @@ async function handleMembership(env, membership) {
 
 async function replyToMessage(env, message, text, group) {
   const chatId = message.chat.id;
-  const send = async (answer) => {
+  const send = async (answer, recordGroupReply = true) => {
     await callTelegram(env, "sendMessage", {
       chat_id: chatId,
       text: answer,
@@ -82,7 +83,9 @@ async function replyToMessage(env, message, text, group) {
         allow_sending_without_reply: true,
       },
     });
-    if (group) await rememberGroup(env, message.chat, true).catch(() => console.warn("Group registry write failed"));
+    if (group && recordGroupReply) {
+      await rememberGroup(env, message.chat, true).catch(() => console.warn("Group registry write failed"));
+    }
   };
 
   try {
@@ -121,11 +124,21 @@ async function replyToMessage(env, message, text, group) {
       const modelAnswer = await createMinecraftAnswer(env, safePrompt, undefined, history, { group });
       const answer = group ? sanitizeGroupText(modelAnswer, message.from, 3900) : modelAnswer;
       await send(answer);
-      await saveHistory(env, chatId, [
-        ...history,
-        ...(!group ? [{ role: "user", text: prompt }] : []),
-        { role: "assistant", text: answer },
-      ], group);
+      const context = history.findLast(({ role }) => role === "user")?.text;
+      await Promise.all([
+        saveHistory(env, chatId, [
+          ...history,
+          ...(!group ? [{ role: "user", text: prompt }] : []),
+          { role: "assistant", text: answer },
+        ], group),
+        (async () => {
+          try {
+            if (await collectWish(env, safePrompt, message.from, { context })) await send(WISH_SAVED, false);
+          } catch {
+            console.warn("Automatic wish collection or confirmation failed");
+          }
+        })(),
+      ]);
     } finally {
       await typing;
     }
