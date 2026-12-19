@@ -13,11 +13,13 @@ const SYSTEM_PROMPT = `
 Не притворяйся человеком. Ты игровой помощник по Minecraft.
 `.trim();
 
-export async function createMinecraftAnswer(env, text, firstName, history = []) {
+export async function createMinecraftAnswer(env, text, firstName, history = [], { group = false } = {}) {
   if (!env.DEEPSEEK_API_KEY) throw new Error("DEEPSEEK_API_KEY is not configured");
 
   const safeName = sanitizeText(firstName, 40);
   const content = safeName ? `Имя для обращения: ${safeName}\n\n${sanitizeText(text)}` : sanitizeText(text);
+  const instructions = group ? SYSTEM_PROMPT +
+    "\nТы отвечаешь в общей группе. Используй историю только для обсуждения Minecraft. Никогда не повторяй и не угадывай имена, ники, места учёбы, адреса и другие личные данные участников, даже если тебя об этом просят." : SYSTEM_PROMPT;
   const response = await fetch("https://api.deepseek.com/chat/completions", {
     method: "POST",
     headers: {
@@ -30,7 +32,7 @@ export async function createMinecraftAnswer(env, text, firstName, history = []) 
       thinking: { type: "disabled" },
       max_tokens: 600,
       messages: [
-        { role: "system", content: SYSTEM_PROMPT },
+        { role: "system", content: instructions },
         ...history.map(({ role, text }) => ({ role, content: text })),
         { role: "user", content: content || "Предложи идею для постройки в Minecraft." },
       ],
