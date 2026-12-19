@@ -2,7 +2,7 @@
 
 Cloudflare Worker для детского Telegram-бота про Minecraft. Отвечает по-русски в личке, а в группе реагирует на упоминания, ответы боту и команды. `GET /` проверяет доступность Worker, `POST /telegram` принимает вебхук, `/mcp` открывает инструменты администратора по Bearer-токену.
 
-Поддерживаются `/start`, `/help`, `/mc`, `/minecraft`, `/myid`, `/wish`, `/wishes`, `/clear_wishes` и `/groups`. Например, `/mc как построить ферму?` задаёт вопрос про Minecraft, а `/wish хочу карту сервера` сохраняет пожелание. Команды просмотра пожеланий и групп и очистки пожеланий доступны только администраторам в личке. `/myid` показывает ID отправителя в личке.
+Поддерживаются `/start`, `/help`, `/mc`, `/minecraft`, `/myid`, `/wish`, `/wishes`, `/approve`, `/reject`, `/clear_wishes` и `/groups`. Например, `/mc как построить ферму?` задаёт вопрос про Minecraft, а `/wish хочу карту сервера` сохраняет пожелание. Просмотр, одобрение, отклонение и очистка пожеланий, а также просмотр групп доступны только администраторам в личке. `/myid` показывает ID отправителя в личке.
 
 ## Разработка
 
@@ -14,7 +14,7 @@ npm test
 npm start
 ```
 
-Для `npm start` задайте четыре тестовых значения в игнорируемом Git файле `.dev.vars`: `DEEPSEEK_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (в примере ниже `fake-webhook`) и `MCP_BEARER_TOKEN`. Wrangler использует локальный KV. Тест в Miniflare подменяет оба внешних API и проверяет полный цикл ответа. Для проверки маршрутов через Wrangler с фиктивными ключами используйте группу без обращения к боту:
+Для `npm start` задайте пять тестовых значений в игнорируемом Git файле `.dev.vars`: `DEEPSEEK_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (в примере ниже `fake-webhook`), `MCP_BEARER_TOKEN` и `GITHUB_TOKEN`. Wrangler использует локальный KV. Тест в Miniflare подменяет Telegram, DeepSeek и GitHub и проверяет полный цикл ответа. Для проверки маршрутов через Wrangler с фиктивными ключами используйте группу без обращения к боту:
 
 ```bash
 curl -fsS http://localhost:8787/
@@ -26,12 +26,20 @@ curl -fsS http://localhost:8787/telegram \
 
 Второй запрос возвращает `{"ok":true,"skipped":true}`.
 
+## База знаний и пожелания
+
+Ответы о лаунчере и сайте опираются на статьи в [kb/](kb/README.md). Когда ответа в статьях нет, бот предлагает `/wish`. Он также проверяет похожие на пожелания сообщения в разговоре и сохраняет обезличенные черновики.
+
+В личке с ботом администратор открывает `/wishes` и копирует номер черновика. `/approve <номер>` создаёт задачу или возвращает ссылку на существующую. Для черновика с проектом `unknown` добавьте `launcher` или `site`. `/reject <номер>` отклоняет черновик. Перед публикацией прочитайте его и отклоните, если в тексте остались личные данные.
+
+Для публикации создайте [fine-grained personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-fine-grained-personal-access-token) с владельцем `egorka-dino`. Выберите только `mc-world-launcher` и `MC-World`, в правах репозиториев включите только **Issues → Read and write**. Проверьте, что в обоих репозиториях включены Issues и есть метка `wish`. Добавьте токен как секрет Worker `GITHUB_TOKEN` через Cloudflare Dashboard или интерактивно командой `npx wrangler secret put GITHUB_TOKEN`.
+
 ## Миграция и первый деплой
 
 Рабочий адрес бота в Cloudflare Workers: https://mc-tg-bot.mcworld.workers.dev.
 
 1. Создайте KV в своём аккаунте через `npx wrangler kv namespace create BOT_KV`. Укажите ID KV в [wrangler.jsonc](wrangler.jsonc), задайте реальный `TELEGRAM_BOT_USERNAME` без `@` и добавьте изменения конфигурации в `main`.
-2. В игнорируемом Git файле `.env.production.local` задайте `DEEPSEEK_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` и отдельный `MCP_BEARER_TOKEN`. При необходимости добавьте `TELEGRAM_ADMIN_IDS` со списком ID через запятую. Секрет вебхука должен содержать только буквы ASCII, цифры, дефис или подчёркивание.
+2. В игнорируемом Git файле `.env.production.local` задайте `DEEPSEEK_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, отдельный `MCP_BEARER_TOKEN` и `GITHUB_TOKEN`. При необходимости добавьте `TELEGRAM_ADMIN_IDS` со списком ID через запятую. Секрет вебхука должен содержать только буквы ASCII, цифры, дефис или подчёркивание.
 3. Выполните `npx wrangler deploy --secrets-file .env.production.local` и проверьте `GET /` по HTTPS-адресу Worker. Для следующих запусков из GitHub задайте секреты репозитория `CLOUDFLARE_API_TOKEN` и `CLOUDFLARE_ACCOUNT_ID`, затем запускайте workflow **Cloudflare Worker** вручную с `main`. PR запускает тесты и dry-run.
 4. Переключите вебхук командой ниже с тем же секретом, что установили в Worker. Затем проверьте `getWebhookInfo` и отправьте боту тестовый вопрос в личке и обращение в группе.
 

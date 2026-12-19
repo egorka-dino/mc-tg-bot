@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "start": "wrangler dev",
-    "test": "node --test"
+    "test": "node --test",
+    "kb:check": "node scripts/kb-check.js"
   },
   "repository": {
     "type": "git",

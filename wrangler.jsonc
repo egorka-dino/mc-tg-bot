@@ -5,6 +5,7 @@
   "compatibility_date": "2026-12-19",
   "compatibility_flags": ["nodejs_compat"],
   "preview_urls": false,
+  "rules": [{ "type": "Text", "globs": ["**/*.md"], "fallthrough": true }],
   "vars": {
     "DEEPSEEK_MODEL": "deepseek-flash",
     "TELEGRAM_BOT_USERNAME": "egorka_dino_steve_bot",
@@ -12,7 +13,7 @@
     "TELEGRAM_GROUP_USER_REPLIES_PER_HOUR": "6"
   },
   "secrets": {
-    "required": ["DEEPSEEK_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "MCP_BEARER_TOKEN"]
+    "required": ["DEEPSEEK_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "MCP_BEARER_TOKEN", "GITHUB_TOKEN"]
   },
   "kv_namespaces": [
     { "binding": "BOT_KV", "id": "20f64a7dec1e4d268c87e206c2ccad90" }

@@ -4,14 +4,127 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Miniflare, Response } from "miniflare";
 
+test("MC World answers retrieve matching text and handle an empty search", { timeout: 10000 }, async (t) => {
+  const cases = [
+    ["Как установить MC World Launcher на Windows?", "пройди шаги мастера"],
+    ["Как войти на сервер в лаунчере?", "попробует разбудить"],
+    ["Как скачать шейдеры в лаунчере?", "Iris и Sodium"],
+    ["Как сделать пластинку в Мастерской?", "и ресурспак, и датапак"],
+    ["Как снять плащ в гардеробе лаунчера?", "Без плаща"],
+    ["Как играть в браузере на сайте MC World?", "Save and Quit to Title"],
+    ["Лаунчер пишет: не нашли Java", "выбери «Автоматически»"],
+  ];
+  const { post, sent, modelCalls } = makeWorker(t, {
+    minuteLimit: 30,
+    answer({ messages }) {
+      const expected = cases.find(([question]) => question === messages.at(-1).content)?.[1];
+      if (!expected) return "Я не знаю ответа. Можно оставить пожелание через /wish.";
+      return messages[0].content.includes(expected) ? expected : "Материал не найден.";
+    },
+  });
+  for (const [index, [question, expected]] of cases.entries()) {
+    await post({ message: { message_id: index + 1, chat: { id: 700 + index, type: "private" }, from: { id: 38 }, text: question } });
+    await waitFor(() => sent.length === index + 1);
+    assert.equal(sent[index].text, expected);
+    assert.doesNotMatch(modelCalls.filter((call) => !call.response_format)[index].messages[0].content, /verified:|source:|egorka-dino/);
+  }
+  await post({ message: { message_id: 8, chat: { id: 708, type: "private" }, from: { id: 38 }, text: "Есть ли печать чеков в лаунчере?" } });
+  await waitFor(() => sent.length === 8);
+  assert.match(sent[7].text, /не знаю.*\/wish/);
+  assert.equal(modelCalls.filter((call) => !call.response_format).length, cases.length);
+});
+
+test("wishes are sanitized, moderated privately, and published only after approval", { timeout: 10000 }, async (t) => {
+  const { worker, post, sent, modelCalls, githubCalls, issues } = makeWorker(t, {
+    minuteLimit: 40,
+    classify({ text }) {
+      if (!text.includes("закладк")) return { is_wish: false };
+      return {
+        is_wish: true, project: text.includes("лаунчер") ? "launcher" : "unknown",
+        title: "Закладки серверов",
+        summary: "Добавить закладки серверов. Анна Иванова @nickname a@example.com +375 29 123 45 67 https://example.com example.org/help",
+      };
+    },
+  });
+  const kv = await worker.getKVNamespace("BOT_KV");
+  const sender = { id: 38, first_name: "Анна", last_name: "Иванова", username: "nickname" };
+  let messageId = 0;
+  async function send(text, from = sender, chat = { id: from.id, type: "private" }) {
+    const index = sent.length;
+    await post({ message: { message_id: ++messageId, from, chat, text } });
+    await waitFor(() => sent.length > index);
+    return sent[index].text;
+  }
+
+  await send("Можно ли сделать факел в Minecraft?");
+  assert.equal((await kv.list({ prefix: "wish:" })).keys.length, 0);
+  await send("Хочу закладки в лаунчере, Анна Иванова @nickname https://example.com");
+  await waitFor(() => sent.length === 3);
+  assert.match(sent[2].text, /Записал твоё пожелание/);
+  const classification = modelCalls.find(({ response_format, messages }) =>
+    response_format && messages.at(-1).content.includes("закладк"));
+  assert.doesNotMatch(classification.messages.at(-1).content, /Анна|Иванова|nickname|example\.com/);
+
+  const first = (await kv.list({ prefix: "wish:draft:" })).keys[0];
+  const id = first.name.split(":").at(-1);
+  const draft = await kv.get(first.name, "json");
+  assert.equal(draft.status, "pending");
+  assert.equal(draft.project, "launcher");
+  assert.doesNotMatch(JSON.stringify(draft), /Анна|Иванова|nickname|example\.(?:com|org)|375|fromId|chatType/);
+
+  assert.match(await send(`/approve ${id}`), /только администратору/);
+  assert.match(await send(`/approve@example_minecraft_bot ${id}`, { id: 37 }, { type: "supergroup", id: -5 }), /в личном чате/);
+  assert.equal(githubCalls.length, 0);
+  assert.match(await send("/wishes", { id: 37 }), new RegExp(`${id} · launcher`));
+  assert.match(await send(`/approve ${id}`, { id: 37 }), /github\.com\/egorka-dino\/mc-world-launcher\/issues\/1/);
+  const create = githubCalls.find(({ method }) => method === "POST");
+  assert.equal(create.path, "/repos/egorka-dino/mc-world-launcher/issues");
+  assert.equal(create.auth, "Bearer fake-github");
+  assert.deepEqual(create.body.labels, ["wish"]);
+  assert.match(create.body.body, /Пожелание игрока из Telegram-бота/);
+  assert.doesNotMatch(create.body.body, /Анна|Иванова|nickname|example\.(?:com|org)|375/);
+  assert.equal((await kv.get(first.name, "json")).status, "approved");
+  assert.match(await send(`/approve ${id}`, { id: 37 }), /уже одобрено/);
+
+  await send("/wish хочу закладки в лаунчере");
+  const duplicate = (await kv.list({ prefix: "wish:draft:" })).keys.find(({ name }) => name !== first.name);
+  assert.match(await send(`/approve ${duplicate.name.split(":").at(-1)}`, { id: 37 }), /задача уже есть/);
+  assert.equal(issues.length, 1);
+
+  await send("/wish хочу закладки");
+  const third = (await kv.list({ prefix: "wish:draft:" })).keys.find(({ name }) =>
+    name !== first.name && name !== duplicate.name);
+  const thirdId = third.name.split(":").at(-1);
+  assert.match(await send(`/approve ${thirdId}`, { id: 37 }), /Укажи проект/);
+  assert.match(await send(`/reject ${thirdId}`, { id: 37 }), /отклонено/);
+  assert.equal((await kv.get(third.name, "json")).status, "rejected");
+  assert.match(await send(`/approve ${thirdId} site`, { id: 37 }), /уже отклонено/);
+  assert.match(await send("/wishes", { id: 37 }), /нет черновиков/);
+  assert.equal(issues.length, 1);
+
+  await send("/wish хочу закладки");
+  const pending = (await kv.list({ prefix: "wish:draft:" })).keys.find(({ metadata }) => metadata.status === "pending");
+  assert.match(await send(`/approve ${pending.name.split(":").at(-1)} site`, { id: 37 }), /egorka-dino\/MC-World\/issues\/2/);
+  assert.equal(issues.length, 2);
+});
+
 function makeWorker(t, options = {}) {
   const modelCalls = [];
   const sent = [];
+  const githubCalls = [];
+  const issues = [];
   const worker = new Miniflare(convertV4MiniflareOptions({
-    modulesRoot: fileURLToPath(new URL("../src/", import.meta.url)),
-    modules: ["index.js", ...readdirSync(new URL("../src/", import.meta.url))
-      .filter((name) => name.endsWith(".js") && name !== "index.js")]
-      .map((name) => ({ type: "ESModule", path: fileURLToPath(new URL("../src/" + name, import.meta.url)) })),
+    modulesRoot: fileURLToPath(new URL("../", import.meta.url)),
+    modules: [
+      ...["index.js", ...readdirSync(new URL("../src/", import.meta.url))
+        .filter((name) => name.endsWith(".js") && name !== "index.js")]
+        .map((name) => ({ type: "ESModule", path: fileURLToPath(new URL("../src/" + name, import.meta.url)) })),
+      ...["launcher", "site"].flatMap((project) => {
+        const directory = new URL(`../kb/${project}/`, import.meta.url);
+        return readdirSync(directory).filter((name) => name.endsWith(".md"))
+          .map((name) => ({ type: "Text", path: fileURLToPath(new URL(name, directory)) }));
+      }),
+    ],
     compatibilityDate: "2026-12-19",
     compatibilityFlags: ["nodejs_compat"],
     bindings: {
@@ -20,6 +133,7 @@ function makeWorker(t, options = {}) {
       TELEGRAM_WEBHOOK_SECRET: "fake-webhook",
       MCP_BEARER_TOKEN: "fake-mcp",
       TELEGRAM_ADMIN_IDS: "37",
+      GITHUB_TOKEN: "fake-github",
       ...options.bindings,
     },
     kvNamespaces: ["BOT_KV"],
@@ -29,17 +143,32 @@ function makeWorker(t, options = {}) {
     },
     outboundService: async (request) => {
       const url = new URL(request.url);
-      const body = await request.json();
+      const body = request.method === "POST" ? await request.json() : null;
       if (url.href === "https://api.deepseek.com/chat/completions") {
         modelCalls.push(body);
+        if (body.response_format) {
+          const input = JSON.parse(body.messages.at(-1).content);
+          const draft = options.classify?.(input) ?? {
+            is_wish: input.explicit, project: "site", title: "Карта сервера", summary: input.text,
+          };
+          return Response.json({ choices: [{ message: { content: JSON.stringify(draft) } }] });
+        }
         if (body.messages.at(-1).content === "Сбой модели") {
           return new Response(null, { status: 503 });
         }
-        return Response.json({ choices: [{ message: { content: "Построй дом из дуба." } }] });
+        return Response.json({ choices: [{ message: { content: options.answer?.(body) ?? "Построй дом из дуба." } }] });
       }
       if (url.origin === "https://api.telegram.org") {
         if (url.pathname === "/botfake-token/sendMessage") sent.push(body);
         return Response.json({ ok: true });
+      }
+      if (url.origin === "https://api.github.com") {
+        githubCalls.push({ method: request.method, path: url.pathname, body, auth: request.headers.get("Authorization") });
+        if (url.pathname.endsWith("/labels/wish")) return Response.json({ name: "wish" });
+        if (request.method === "GET") return Response.json(issues.filter((issue) => issue.repo === url.pathname));
+        const issue = { ...body, number: issues.length + 1, state: "open", repo: url.pathname };
+        issues.push(issue);
+        return Response.json(issue, { status: 201 });
       }
       return new Response(null, { status: 500 });
     },
@@ -50,7 +179,7 @@ function makeWorker(t, options = {}) {
     headers: { "X-Telegram-Bot-Api-Secret-Token": secret, "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  return { worker, post, modelCalls, sent };
+  return { worker, post, modelCalls, sent, githubCalls, issues };
 }
 
 test("Worker acknowledges a Telegram update and replies using mocked DeepSeek", { timeout: 10000 }, async (t) => {
