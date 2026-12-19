@@ -9,7 +9,8 @@ export function sanitizeText(text, maxLength = MAX_INPUT_LENGTH) {
   return text
     .replace(/https?:\/\/\S+|www\.\S+/gi, "[ссылка скрыта]")
     .replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, "[email скрыт]")
-    .replace(/\+?\d[\d\s().-]{6,}\d/g, "[номер скрыт]")
+    // At least 7 digits, so versions with dates such as "0.18.1 (19" stay readable.
+    .replace(/\+?\d[\d\s().-]{6,}\d/g, (match) => (match.replace(/\D/g, "").length >= 7 ? "[номер скрыт]" : match))
     .replace(/\s+/g, " ")
     .trim()
     .slice(0, maxLength);

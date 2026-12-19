@@ -86,7 +86,7 @@ test("Telegram uses the model's search query and lets it answer without sources"
     await waitFor(async () => (await kv.get("conversation:700", "json"))?.at(-2)?.text === text);
   }
   assert.equal(modelCalls.length, cases.length * 2);
-  assert.ok(modelCalls.every((call) => call.tools.length === 5 && call.thinking.type === "disabled"));
+  assert.ok(modelCalls.every((call) => call.tools.length === 6 && call.thinking.type === "disabled"));
   assert.match(modelCalls[0].messages[0].content, /Оглавление справки.*Установка на macOS/s);
   assert.match(sent[1].text, /не нашёл.*\/wish/);
   assert.match(sent[5].text, /не нашёл.*\/wish/);
