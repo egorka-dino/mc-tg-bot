@@ -29,10 +29,12 @@ const tool = (name, chat = "private") => availableTools(chat).find((item) => ite
 const call = (name, args = {}, env = {}, chat) => runTool(env, tool(name, chat), JSON.stringify(args), {});
 const MANIFEST = "https://launchermeta.mojang.com/mc/game/version_manifest_v2.json";
 const PATCH_LIST = "https://launchercontent.mojang.com/v2/javaPatchNotes.json";
+const LIST = "https://api.github.com/repos/egorka-dino/mc-world-launcher/releases?per_page=100";
+const TAG = (v) => `https://api.github.com/repos/egorka-dino/mc-world-launcher/releases/tags/${v}`;
 const LAUNCHER = "https://api.github.com/repos/egorka-dino/mc-world-launcher/releases/latest";
 
 test("tools are available in private chats and groups", () => {
-  for (const name of ["get_minecraft_versions", "get_minecraft_patch_notes", "get_launcher_release"]) {
+  for (const name of ["get_minecraft_versions", "get_minecraft_patch_notes", "get_launcher_release", "list_launcher_releases"]) {
     assert.ok(tool(name, "private") && tool(name, "group"), name);
   }
 });
@@ -128,9 +130,13 @@ test("only the three allowlisted sources can be fetched", async () => {
     "https://api.github.com/repos/egorka-dino/MC-World/releases/latest",
     "http://launchermeta.mojang.com/mc/game/version_manifest_v2.json",
     `${MANIFEST}?x=1`,
+    `${LIST}?per_page=1`,
+    `${LIST}?per_page=100&page=2`,
+    `${LIST}/`,
+    "https://api.github.com/repos/someone/else/releases?per_page=100",
     "https://launchercontent.mojang.com/v2/../secret.json",
   ]) assert.equal(isAllowedUrl(href), false, href);
-  for (const href of [MANIFEST, PATCH_LIST, LAUNCHER]) assert.equal(isAllowedUrl(href), true);
+  for (const href of [MANIFEST, PATCH_LIST, LAUNCHER, LIST]) assert.equal(isAllowedUrl(href), true);
   assert.equal(calls.length, 0);
 });
 
@@ -138,4 +144,88 @@ test("cleanSourceText strips markup and bounds length", () => {
   assert.equal(cleanSourceText("<p>a<p>b &lt;c&gt;", 100), "a b <c>");
   assert.equal(cleanSourceText("x".repeat(50), 10).length, 10);
   assert.equal(cleanSourceText(null), "");
+});
+
+const rel = (tag, body = `- Изменение в ${tag}`, extra = {}) => ({ tag_name: tag, published_at: "2026-01-01T00:00:00Z", name: tag, body, ...extra });
+const TAGS = ["v0.18.1", "v0.18.0", "v0.9.1", "v0.9.0", "v0.8.0", "v0.7.0", "v0.5.0", "v0.2.0"];
+
+test("get_launcher_release normalises tags", async () => {
+  routes[TAG("v0.8.0")] = rel("v0.8.0");
+  for (const input of ["0.8.0", "v0.8.0", "версия 0.8.0"]) {
+    assert.equal((await call("get_launcher_release", { tag: input })).tag, "v0.8.0", input);
+  }
+  assert.deepEqual(calls.map(({ href }) => href), [TAG("v0.8.0")]);
+  routes[LIST] = TAGS.map((t) => rel(t));
+  assert.equal((await call("get_launcher_release", { tag: "0.18" })).tag, "v0.18.1");
+  assert.equal((await call("get_launcher_release", { tag: "версия 0.9" })).tag, "v0.9.1");
+  assert.equal((await call("get_launcher_release", { tag: "v0.8" })).tag, "v0.8.0");
+  assert.ok((await call("get_launcher_release", { tag: "latest" })).error);
+});
+
+test("a missing release is reported as not found, outages as unavailable", async () => {
+  routes[TAG("v9.9.9")] = () => new Response("{}", { status: 404 });
+  const missing = await call("get_launcher_release", { tag: "9.9.9" });
+  assert.match(missing.error, /Такого релиза нет/);
+  assert.doesNotMatch(missing.error, /недоступен/);
+  routes[LIST] = TAGS.map((t) => rel(t));
+  assert.match((await call("get_launcher_release", { tag: "3.1" })).error, /Такого релиза нет/);
+  routes[TAG("v0.8.0")] = () => new Response("oops", { status: 503 });
+  assert.match((await call("get_launcher_release", { tag: "0.8.0" })).error, /недоступен/);
+  routes[TAG("v0.7.0")] = () => new Response("limit", { status: 403 });
+  assert.match((await call("get_launcher_release", { tag: "0.7.0" })).error, /недоступен/);
+  routes[TAG("v0.5.0")] = () => { throw new Error("network"); };
+  assert.match((await call("get_launcher_release", { tag: "0.5.0" })).error, /недоступен/);
+  routes[LIST] = () => new Response("x", { status: 500 });
+  globalThis.caches = undefined;
+  assert.match((await call("get_launcher_release", { tag: "0.18" })).error, /недоступен/);
+});
+
+test("list_launcher_releases with since returns newer releases, newest first, in one request", async () => {
+  routes[LIST] = TAGS.slice().reverse().map((t) => rel(t, `## Что нового\n- Фича ${t}`)).concat(rel("v0.99.0", "draft", { draft: true }));
+  const result = await call("list_launcher_releases", { since: "0.8.0" });
+  assert.deepEqual(result.releases.map((r) => r.tag), ["v0.18.1", "v0.18.0", "v0.9.1", "v0.9.0"]);
+  assert.equal(result.total_in_range, 4);
+  assert.equal(result.note, undefined);
+  assert.equal(result.releases[0].published_at, "2026-01-01T00:00:00Z");
+  assert.equal(result.releases[0].summary, "Что нового; Фича v0.18.1");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].href, LIST);
+  const ranged = await call("list_launcher_releases", { since: "0.5.0", until: "0.9" });
+  assert.deepEqual(ranged.releases.map((r) => r.tag), ["v0.9.1", "v0.9.0", "v0.8.0", "v0.7.0"]);
+  assert.equal(calls.length, 1);
+  assert.match((await call("list_launcher_releases", { since: "1.0.0" })).note, /нет/);
+  assert.ok((await call("list_launcher_releases", { since: "abc" })).error);
+});
+
+test("list_launcher_releases limits count and size and says so", async () => {
+  const many = Array.from({ length: 30 }, (_, i) => rel(`v0.${30 - i}.0`, `- ${"очень длинное описание ".repeat(100)}`));
+  routes[LIST] = many;
+  const result = await call("list_launcher_releases", { limit: "50" });
+  assert.ok(result.releases.length <= 12);
+  assert.equal(result.total_in_range, 30);
+  assert.equal(result.releases[0].tag, "v0.30.0");
+  assert.match(result.note, /последние \d+ из 30/);
+  for (const { summary } of result.releases) assert.ok(summary.length <= 301);
+  assert.ok(result.releases.reduce((sum, r) => sum + r.summary.length, 0) <= 4000);
+  assert.equal((await call("list_launcher_releases", { limit: "2" })).releases.length, 2);
+  assert.equal((await call("list_launcher_releases")).releases.length, 8);
+  assert.ok((await call("list_launcher_releases", { limit: "-1" })).error);
+  assert.doesNotMatch(JSON.stringify(result), /https?:/);
+});
+
+test("list_launcher_releases reports an unavailable source", async () => {
+  routes[LIST] = () => new Response("x", { status: 502 });
+  assert.match((await call("list_launcher_releases")).error, /недоступен/);
+});
+
+test("list_launcher_releases searches release texts oldest first and cleans GitHub boilerplate", async () => {
+  const gh = (title) => `## What's Changed\n* ${title} by @egorka-dino in https://github.com/x/y/pull/1\n\n**Full Changelog**: https://github.com/x/y/compare/a...b`;
+  routes[LIST] = [rel("v0.18.1", "- Вход открывает гардероб"), rel("v0.7.0", gh("Что-то другое")), rel("v0.6.0", gh("Добавить Гардероб скинов"))];
+  const result = await call("list_launcher_releases", { query: "гардероб" });
+  assert.deepEqual(result.releases.map((r) => r.tag), ["v0.6.0", "v0.18.1"]);
+  assert.equal(result.releases[0].summary, "Добавить Гардероб скинов");
+  assert.equal(result.order, "от старых к новым");
+  assert.match((await call("list_launcher_releases", { query: "ракета" })).note, /нет/);
+  const plain = await call("list_launcher_releases");
+  assert.doesNotMatch(JSON.stringify(plain), /egorka-dino|Changelog|What's Changed|https?:/);
 });

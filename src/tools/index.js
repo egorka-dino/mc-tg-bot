@@ -3,8 +3,9 @@ import { saveWishDraft } from "./save-wish-draft.js";
 import { getMinecraftVersions } from "./get-minecraft-versions.js";
 import { getMinecraftPatchNotes } from "./get-minecraft-patch-notes.js";
 import { getLauncherRelease } from "./get-launcher-release.js";
+import { listLauncherReleases } from "./list-launcher-releases.js";
 
-const registry = [searchKnowledgeBase, saveWishDraft, getMinecraftVersions, getMinecraftPatchNotes, getLauncherRelease];
+const registry = [searchKnowledgeBase, saveWishDraft, getMinecraftVersions, getMinecraftPatchNotes, getLauncherRelease, listLauncherReleases];
 
 export function availableTools(chat) {
   return registry.filter(({ availability }) => availability[chat]);
