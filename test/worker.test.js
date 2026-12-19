@@ -426,7 +426,7 @@ async function waitFor(check) {
 
 test("release tools answer in private chats and groups, with one cached request per source", { timeout: 15000 }, async (t) => {
   const hits = [];
-  const { post, sent, modelCalls } = makeWorker(t, {
+  const { worker, post, sent, modelCalls } = makeWorker(t, {
     minuteLimit: 30,
     bindings: { TELEGRAM_BOT_USERNAME: "minecraft_bot" },
     external(url) {
@@ -455,4 +455,16 @@ test("release tools answer in private chats and groups, with one cached request 
   assert.equal(sent[1].text, "Последняя версия 26.4.1");
   assert.ok(modelCalls[0].tools.some(({ function: tool }) => tool.name === "get_launcher_release"));
   assert.equal(hits.length, 1, "the second request is served from the Cache API");
+
+  const mcp = await (await worker.dispatchFetch("http://worker/mcp", {
+    method: "POST",
+    headers: { Authorization: "Bearer fake-mcp", "Content-Type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {
+      name: "draft_minecraft_reply", arguments: { text: "Какая последняя версия Minecraft?" } } }),
+  })).json();
+  assert.equal(mcp.result.structuredContent.answer, "Последняя версия 26.4.1");
+  const draftCall = modelCalls.at(-2);
+  assert.ok(draftCall.tools.some(({ function: tool }) => tool.name === "get_minecraft_versions"));
+  assert.ok(!draftCall.tools.some(({ function: tool }) => tool.name === "save_wish_draft"));
+  assert.equal(sent.length, 2, "nothing is sent to Telegram");
 });

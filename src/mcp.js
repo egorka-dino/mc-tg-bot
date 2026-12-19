@@ -1,5 +1,5 @@
 import { getBotUsername } from "./addressing.js";
-import { createMinecraftAnswer, DEFAULT_MODEL } from "./model.js";
+import { createTelegramAnswer, DEFAULT_MODEL } from "./model.js";
 import { matchesSecret } from "./security.js";
 import { loadWishes, MAX_LISTED_WISHES } from "./storage.js";
 import { MAX_INPUT_LENGTH, sanitizeText } from "./text.js";
@@ -103,7 +103,7 @@ const TOOLS = [
   {
     name: "draft_minecraft_reply",
     description:
-      "Draft a kid-friendly Russian Minecraft reply without sending anything to Telegram.",
+      "Draft a kid-friendly Russian Minecraft reply exactly as the bot would answer in a private Telegram chat: same agent, knowledge base search and read-only release tools (live Minecraft and launcher versions). No history, nothing is sent to Telegram and no wish drafts are saved.",
     inputSchema: {
       type: "object",
       properties: {
@@ -116,7 +116,7 @@ const TOOLS = [
         firstName: {
           type: "string",
           maxLength: 40,
-          description: "Optional first name for tone only.",
+          description: "Optional first name; only used to hide it in the text.",
         },
       },
       required: ["text"],
@@ -203,7 +203,9 @@ async function callTool(params, env) {
     const limit = await env.REQUEST_LIMITER.limit({ key: "mcp:draft" });
     if (!limit.success) return createToolResult({ error: "Rate limit exceeded" }, undefined, true);
 
-    const answer = await createMinecraftAnswer(env, text, args.firstName);
+    const answer = await createTelegramAnswer(env, text, [], {
+      group: false, sender: { first_name: args.firstName }, dryRun: true,
+    });
 
     return createToolResult({ answer }, answer);
   }
