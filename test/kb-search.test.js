@@ -103,6 +103,47 @@ test("mixed-script words match Latin or Cyrillic spellings", () => {
   assert.match(search("Как снять плащ в гaрдeробе?").chunks[0], /Чтобы снять плащ/);
 });
 
+const naturalSearch = createKnowledgeSearch(buildKnowledgeIndex([
+  ...articles,
+  ["launcher/updates.md", "# Как обновить MC World Launcher?\n\n## Почему появилась кнопка Скачать?\n\nЕсли лаунчер не может обновиться в своей папке, скачай новую версию.\n\n## Где посмотреть номер версии?\n\nОткрой Настройки, а после установки можно прочитать окно «Что нового»."],
+  ["launcher/install-mac.md", "# Как установить лаунчер на Mac?\n\nОткрой DMG и перетащи лаунчер в папку Программы."],
+  ["launcher/account.md", "# Как авторизоваться через аккаунт MC World?\n\nНажми «Войти через MC World», затем закончи вход в браузере."],
+]));
+
+for (const [question, passage] of [
+  ["Привет, у меня лаунчер не обновляется сам, а приходится скачивать его постоянно. Нет кнопки обновиться, есть кнопка скачать. Почему так может быть?", /не может обновиться в своей папке/],
+  ...["Mac", "Mас", "мак", "макос", "macOS"].map((platform) => [
+    `Расскажи, как установить лаунчер на ${platform}.`, /папку Программы/,
+  ]),
+  ...["MCWorld", "MC World", "mcworld", "мс ворлд"].map((product) => [
+    `Расскажи, как войти в лаунчер через ${product}.`, /закончи вход в браузере/,
+  ]),
+  ["Где в лаунчере прочитать, что нового после обновления?", /прочитать окно/],
+]) {
+  test(question, () => {
+    const result = naturalSearch(question);
+    assert.equal(result.aboutProduct, true);
+    assert.ok(result.chunks.some((chunk) => passage.test(chunk)));
+  });
+}
+
+test("release instructions do not count as a list of changes", () => {
+  const question = "А расскажи, что нового вышло в последней версии лаунчера?";
+  assert.deepEqual(naturalSearch(question), { aboutProduct: true, chunks: [] });
+  const withReleaseNotes = createKnowledgeSearch(buildKnowledgeIndex([
+    ...articles,
+    ["launcher/updates.md", "# Что нового в версии 0.3.0?\n\nДобавили новый режим сборок."],
+  ]));
+  assert.match(withReleaseNotes(question).chunks[0], /Добавили новый режим сборок/);
+});
+
+test("partial product matches do not answer an unrelated request", () => {
+  for (const question of ["Как поставить лаунчер на PlayStation?", "Какая завтра погода в MCWorld?"]) {
+    assert.deepEqual(naturalSearch(question), { aboutProduct: true, chunks: [] }, question);
+  }
+  assert.deepEqual(naturalSearch("Какая завтра будет погода?"), { aboutProduct: false, chunks: [] });
+});
+
 test("section titles and FAQ affect rankings, and metadata stays out of the index", () => {
   const index = buildKnowledgeIndex([
     ["site/plain.md", "# Помощь\n\nСмени пароль."],
