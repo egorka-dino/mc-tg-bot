@@ -1,11 +1,11 @@
 {
   "name": "mc-tg-bot",
   "version": "1.0.0",
-  "description": "Telegram webhook bot for kid-friendly Minecraft chat powered by OpenAI.",
+  "description": "Minecraft Telegram bot on Cloudflare Workers with DeepSeek Flash.",
   "type": "module",
   "scripts": {
-    "start": "vercel dev",
-    "test": "node --check api/telegram.js && node --check api/mcp.js"
+    "start": "wrangler dev",
+    "test": "node --test"
   },
   "repository": {
     "type": "git",
@@ -18,8 +18,8 @@
     "url": "https://github.com/egorka-dino/mc-tg-bot/issues"
   },
   "homepage": "https://github.com/egorka-dino/mc-tg-bot#readme",
-  "dependencies": {
-    "@upstash/redis": "^1.38.0",
-    "openai": "^6.37.0"
+  "devDependencies": {
+    "miniflare": "5.20261216.0",
+    "wrangler": "4.176.0"
   }
 }

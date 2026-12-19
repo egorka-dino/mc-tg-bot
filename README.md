@@ -1,158 +1,65 @@
 # Minecraft Telegram Bot
 
-Small Vercel webhook app for a Telegram bot that answers private messages about Minecraft in kid-friendly Russian.
+Cloudflare Worker для детского Telegram-бота про Minecraft. Отвечает по-русски в личке, а в группе реагирует на упоминания, ответы боту и команды. `GET /` проверяет доступность Worker, `POST /telegram` принимает вебхук, `/mcp` открывает инструменты администратора по Bearer-токену.
 
-## Environment
+Поддерживаются `/start`, `/help`, `/mc`, `/minecraft`, `/myid`, `/wish`, `/wishes` и `/clear_wishes`. Например, `/mc как построить ферму?` задаёт вопрос про Minecraft, а `/wish хочу карту сервера` сохраняет пожелание. Команды просмотра и очистки доступны только администраторам в личке. `/myid` показывает ID отправителя в личке.
 
-Create the same variables in Vercel Project Settings:
+## Разработка
 
-```bash
-OPENAI_API_KEY=sk-proj...
-OPENAI_MODEL=gpt-4.1-mini
-TELEGRAM_BOT_TOKEN=123456789:telegram-token
-TELEGRAM_BOT_USERNAME=example_minecraft_bot
-TELEGRAM_WEBHOOK_SECRET=make-a-long-random-secret
-TELEGRAM_ADMIN_IDS=123456789
-UPSTASH_REDIS_REST_URL=https://example.upstash.io
-UPSTASH_REDIS_REST_TOKEN=example-token
-MCP_BEARER_TOKEN=make-a-different-long-random-secret
-```
-
-`TELEGRAM_WEBHOOK_SECRET` can be any long random string. Telegram will send it back in the `X-Telegram-Bot-Api-Secret-Token` header.
-
-`TELEGRAM_ADMIN_IDS` is a comma-separated list of Telegram user ids that can read and clear website wishes.
-To find your id, send `/myid` to the bot in a private chat.
-
-`UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN` are optional but enable short conversation memory per Telegram chat. `KV_REST_API_URL` and `KV_REST_API_TOKEN` work too if Redis is attached through Vercel KV. The bot stores only the latest user/bot message chain, trims long messages, hides links/emails/phone-like strings, and expires it after 14 days.
-
-`MCP_BEARER_TOKEN` protects the Codex MCP endpoint. Generate a long random value that is different from the Telegram webhook secret.
-
-## Codex MCP
-
-The same Vercel app exposes a remote MCP endpoint:
-
-```text
-https://mc-tg-bot.vercel.app/api/mcp
-```
-
-Use Streamable HTTP with:
-
-```text
-Authorization: Bearer $MCP_BEARER_TOKEN
-```
-
-Codex can be pointed at the remote MCP server with:
+Нужен Node.js 24.
 
 ```bash
-export MCP_BEARER_TOKEN=replace_with_the_real_token
-codex mcp add mc-tg-bot-vercel \
-  --url https://mc-tg-bot.vercel.app/api/mcp \
-  --bearer-token-env-var MCP_BEARER_TOKEN
-```
-
-Equivalent `~/.codex/config.toml` entry:
-
-```toml
-[mcp_servers.mc-tg-bot-vercel]
-url = "https://mc-tg-bot.vercel.app/api/mcp"
-bearer_token_env_var = "MCP_BEARER_TOKEN"
-enabled = true
-```
-
-The MCP server exposes a narrow admin surface:
-
-- `bot_status` checks non-secret production configuration.
-- `list_website_wishes` reads recent sanitized `/wish` submissions.
-- `draft_minecraft_reply` drafts a kid-friendly Russian Minecraft answer without sending anything to Telegram.
-
-Local smoke test:
-
-```bash
-curl http://localhost:3000/api/mcp \
-  -H "Content-Type: application/json" \
-  -H "Authorization: Bearer $MCP_BEARER_TOKEN" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
-```
-
-## Website Wishes
-
-Anyone can send a website wish with:
-
-```text
-/myid
-/wish хочу карту сервера на сайте
-```
-
-`/myid` shows the sender's Telegram user id in a private chat, so the id can be added to `TELEGRAM_ADMIN_IDS`.
-
-The bot stores the wish in Redis, trims long text, and hides link/email/phone-like strings before saving. It keeps the latest 100 wishes.
-
-Only users listed in `TELEGRAM_ADMIN_IDS` can use:
-
-```text
-/wishes
-/clear_wishes
-```
-
-Admin commands show or clear wishes only in a private chat with the bot, so the list is not posted into a group by accident. You can leave these commands out of the public BotFather command menu.
-
-## Deploy
-
-```bash
-npm install
-npm i -g vercel
-vercel
-vercel --prod
-```
-
-After production deploy, set the Telegram webhook:
-
-```bash
-curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/setWebhook" \
-  -d "url=https://YOUR-VERCEL-DOMAIN.vercel.app/api/telegram" \
-  -d "secret_token=$TELEGRAM_WEBHOOK_SECRET" \
-  -d "allowed_updates=[\"message\"]"
-```
-
-## Group Chats
-
-The bot replies in private chats by default. In groups and supergroups it replies only when:
-
-- a message mentions `@example_minecraft_bot`;
-- a command is addressed to it, for example `/help@example_minecraft_bot`;
-- a supported command is sent without a username, for example `/help`, `/start`, `/mc`, or `/minecraft`;
-- someone replies to one of the bot's messages.
-
-If Telegram privacy mode is enabled for the bot, Telegram may deliver only bot-specific commands and replies in groups. To let the bot see regular text messages with `@username` mentions, disable privacy mode in BotFather with `/setprivacy` or make the bot a group admin, then remove and add the bot to the group again.
-
-Check the webhook:
-
-```bash
-curl "https://api.telegram.org/bot$TELEGRAM_BOT_TOKEN/getWebhookInfo"
-```
-
-## Local Smoke Test
-
-Run the Vercel dev server:
-
-```bash
+npm ci
+npm test
 npm start
 ```
 
-Then send a fake Telegram update:
+Для `npm start` задайте четыре тестовых значения в игнорируемом Git файле `.dev.vars`: `DEEPSEEK_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` (в примере ниже `fake-webhook`) и `MCP_BEARER_TOKEN`. Wrangler использует локальный KV. Тест в Miniflare подменяет оба внешних API и проверяет полный цикл ответа. Для проверки маршрутов через Wrangler с фиктивными ключами используйте группу без обращения к боту:
 
 ```bash
-curl http://localhost:3000/api/telegram \
-  -H "Content-Type: application/json" \
-  -H "X-Telegram-Bot-Api-Secret-Token: $TELEGRAM_WEBHOOK_SECRET" \
-  -d '{
-    "message": {
-      "message_id": 1,
-      "chat": { "id": 123, "type": "private" },
-      "from": { "first_name": "Егор" },
-      "text": "Как построить дом в майнкрафте?"
-    }
-  }'
+curl -fsS http://localhost:8787/
+curl -fsS http://localhost:8787/telegram \
+  -H 'Content-Type: application/json' \
+  -H 'X-Telegram-Bot-Api-Secret-Token: fake-webhook' \
+  -d '{"message":{"message_id":1,"chat":{"id":-123,"type":"group"},"text":"Строим дом"}}'
 ```
 
-The local test will try to send a real Telegram reply to `chat.id`, so use it with a real chat id or just deploy and message the bot.
+Второй запрос возвращает `{"ok":true,"skipped":true}`.
+
+## Миграция и первый деплой
+
+1. Создайте KV в своём аккаунте через `npx wrangler kv namespace create BOT_KV`. Замените нулевой ID в [wrangler.jsonc](wrangler.jsonc) на ID KV, задайте реальный `TELEGRAM_BOT_USERNAME` без `@` и добавьте изменения конфигурации в `main`. Для группы проверьте доставку упоминаний в BotFather через `/setprivacy`.
+2. В игнорируемом Git файле `.env.production.local` задайте `DEEPSEEK_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` и отдельный `MCP_BEARER_TOKEN`. При необходимости добавьте `TELEGRAM_ADMIN_IDS` со списком ID через запятую. Секрет вебхука должен содержать только буквы ASCII, цифры, дефис или подчёркивание.
+3. Выполните `npx wrangler deploy --secrets-file .env.production.local` и проверьте `GET /` по HTTPS-адресу Worker. Для следующих запусков из GitHub задайте секреты репозитория `CLOUDFLARE_API_TOKEN` и `CLOUDFLARE_ACCOUNT_ID`, затем запускайте workflow **Cloudflare Worker** вручную с `main`. PR запускает тесты и dry-run.
+4. Переключите вебхук командой ниже с тем же секретом, что установили в Worker. Затем проверьте `getWebhookInfo` и отправьте боту тестовый вопрос в личке и обращение в группе.
+
+```bash
+curl -fsS "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
+  --data-urlencode "url=${WORKER_URL}/telegram" \
+  --data-urlencode "secret_token=${TELEGRAM_WEBHOOK_SECRET}" \
+  --data-urlencode 'allowed_updates=["message"]'
+
+curl -fsS "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo"
+```
+
+Подставьте в `WORKER_URL` адрес Worker без завершающего слеша. Новый KV начинается пустым. Старые пожелания и история остаются в Upstash. Если нужны старые пожелания для работы, выгрузите их из Upstash перед отключением старого проекта.
+
+## MCP
+
+```bash
+codex mcp add mc-tg-bot \
+  --url "${WORKER_URL}/mcp" \
+  --bearer-token-env-var MCP_BEARER_TOKEN
+```
+
+`bot_status` сообщает конфигурацию без секретов, `list_website_wishes` читает до 20 последних пожеланий, `draft_minecraft_reply` готовит черновик ответа без отправки в Telegram.
+
+## Хранение и расходы
+
+История хранит до 12 реплик на чат, срок 14 дней обновляется при записи. KV хранит последние 100 пожеланий с фоновой для пользователя обработкой очистки при добавлении. Ссылки, почта и строки, похожие на номера телефонов, скрываются перед отправкой текста в модель и перед сохранением. Имя из профиля Telegram в запрос модели не передаётся.
+
+Workers KV подходит для небольшого бота. Из-за eventual consistency параллельные ответы в одном чате могут потерять часть истории, а свежие записи и очистка пожеланий могут отображаться с задержкой между регионами. На KV Free действует общий лимит 1000 записей в сутки и одна запись в секунду на ключ. [Лимиты KV](https://developers.cloudflare.com/kv/platform/limits/) и [согласованность KV](https://developers.cloudflare.com/kv/concepts/how-kv-works/).
+
+Вход ограничен 2000 символами, ответ DeepSeek — 600 токенами. Worker применяет 6 запросов в минуту на чат и на пользователя, отдельно ограничивает черновики MCP. Cloudflare считает запросы по локациям, глобальный лимит расходов этим не задаётся. [Cloudflare Rate Limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/).
+
+`DEEPSEEK_MODEL` задан в конфигурации как `deepseek-flash`. Запросы идут на OpenAI-совместимый `https://api.deepseek.com/chat/completions`. Cloudflare может работать на Free, а API DeepSeek тарифицируется отдельно. [Модели и цены DeepSeek](https://api-docs.deepseek.com/quick_start/pricing/).
