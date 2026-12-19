@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { projects, renderIndex } from "./kb-files.js";
+import { renderSearchIndex, writeSearchIndex } from "./kb-build.js";
 
 const exec = promisify(execFile);
 const filename = /^[a-z0-9][a-z0-9._-]*\.md$/i;
@@ -52,6 +53,8 @@ export async function syncKnowledge(root, readApi) {
     return [project, new Map(articles)];
   }));
 
+  const entries = guides.flatMap(([project, articles]) => [...articles].map(([name, content]) => [`${project}/${name}`, content]));
+  const { code } = renderSearchIndex(entries);
   // Keep the previous copy intact if either source repository could not be read.
   for (const [project, articles] of guides) {
     const directory = join(root, project);
@@ -65,8 +68,9 @@ export async function syncKnowledge(root, readApi) {
     }
   }
 
-  const paths = guides.flatMap(([project, articles]) => [...articles.keys()].map((name) => `${project}/${name}`));
+  const paths = entries.map(([path]) => path);
   await writeFile(join(root, "articles.js"), renderIndex(paths));
+  await writeSearchIndex(root, code);
   return paths.length;
 }
 

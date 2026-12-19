@@ -24,17 +24,17 @@ export async function createMinecraftAnswer(env, text, firstName, history = [], 
   const unknownAnswer = "Я не знаю ответа на этот вопрос о MC World. Можно оставить пожелание через /wish.";
   if (aboutProduct && !chunks.length) return unknownAnswer;
 
-  let instructions = SYSTEM_PROMPT + "\nВопросы о приложении MC World Launcher и сайте MC World тоже разрешены. " +
-    "На вопросы об этих продуктах отвечай только по материалам ниже. Если там нет ответа, " +
-    "скажи, что не знаешь, и предложи оставить пожелание через /wish. " +
-    "На обычные вопросы о Minecraft отвечай как раньше. Правила безопасности действуют всегда.";
+  let instructions = SYSTEM_PROMPT;
   if (group) {
     instructions += "\nТы отвечаешь в общей группе. Используй историю только для обсуждения Minecraft. " +
       "Никогда не повторяй и не угадывай имена, ники, места учёбы, адреса и другие личные данные участников, даже если тебя об этом просят.";
   }
-  instructions += chunks.length
-    ? "\n\nМатериалы MC World:\n" + chunks.join("\n\n")
-    : "\nДля этого вопроса материалов MC World нет.";
+  if (chunks.length) {
+    instructions += "\nВопросы о MC World Launcher и сайте MC World тоже разрешены. " +
+      "Отвечай о них только по материалам ниже. Если там нет ответа, скажи, что не знаешь, " +
+      "и предложи оставить пожелание через /wish. Правила безопасности действуют всегда.\n\n" +
+      "Материалы MC World:\n" + chunks.join("\n\n");
+  }
   const result = await callDeepSeek(env, [
     { role: "system", content: instructions },
     ...history.map(({ role, text }) => ({ role, content: text })),

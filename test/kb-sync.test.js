@@ -56,6 +56,10 @@ test("KB sync copies pinned GitHub blobs and replaces stale articles and imports
   assert.match(index, /"\.\/launcher\/install\.md"/);
   assert.match(index, /"\.\/site\/workshop\.md"/);
   assert.doesNotMatch(index, /old\.md/);
+  const search = await readFile(join(root, "search-index.js"), "utf8");
+  assert.match(search, /launcher\/install\.md/);
+  assert.match(search, /site\/workshop\.md/);
+  assert.doesNotMatch(search, /old\.md/);
 });
 
 test("KB sync keeps the previous copy if a source repository is unavailable", async (t) => {
@@ -64,4 +68,5 @@ test("KB sync keeps the previous copy if a source repository is unavailable", as
   assert.deepEqual(await readdir(join(root, "launcher")), ["old.md"]);
   assert.equal(await readFile(join(root, "launcher/old.md"), "utf8"), "Предыдущая копия");
   await assert.rejects(readFile(join(root, "articles.js")), { code: "ENOENT" });
+  await assert.rejects(readFile(join(root, "search-index.js")), { code: "ENOENT" });
 });
