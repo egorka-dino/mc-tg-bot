@@ -1,0 +1,21 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "mc-tg-bot",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-19",
+  "compatibility_flags": ["nodejs_compat"],
+  "preview_urls": false,
+  "vars": {
+    "DEEPSEEK_MODEL": "deepseek-flash",
+    "TELEGRAM_BOT_USERNAME": "example_minecraft_bot"
+  },
+  "secrets": {
+    "required": ["DEEPSEEK_API_KEY", "TELEGRAM_BOT_TOKEN", "TELEGRAM_WEBHOOK_SECRET", "MCP_BEARER_TOKEN"]
+  },
+  "kv_namespaces": [
+    { "binding": "BOT_KV", "id": "00000000000000000000000000000000" }
+  ],
+  "ratelimits": [
+    { "name": "REQUEST_LIMITER", "namespace_id": "208613", "simple": { "limit": 6, "period": 60 } }
+  ]
+}

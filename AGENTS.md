@@ -1,49 +1,11 @@
 # Repository Guidelines
 
-## Project
+This repository hosts a single Cloudflare Worker for a kid-friendly Russian Minecraft Telegram bot. Use Node.js ESM and keep dependencies minimal. The entry point is `src/index.js`. Telegram uses `POST /telegram`, MCP uses `/mcp`, and the health check uses `GET /`.
 
-This is a small Vercel serverless Telegram bot. The main endpoint is `api/telegram.js`.
+Respond to private text and captions. In groups respond only to direct mentions, supported commands, commands addressed to the bot, or replies to the bot. Keep conversations safe and Minecraft-related for children around age 8. Avoid asking for personal data, photos, contacts, locations, school names, or external chats.
 
-The bot should:
+Run `npm ci`, `npm test`, and `npm start` for local development. The smoke test uses local KV and fake Telegram and DeepSeek responses. Keep live credentials out of Git, including `.env` and `.dev.vars` files. Use `.env.example` for names only.
 
-- answer all private Telegram messages;
-- answer in groups only when directly addressed by mention, bot-specific command, or reply to the bot;
-- keep responses kid-friendly for children around 8 years old;
-- keep the conversation focused on safe Minecraft topics;
-- avoid asking for personal data, photos, contacts, locations, school names, or external chats.
+Configure `BOT_KV`, `DEEPSEEK_MODEL` and `TELEGRAM_BOT_USERNAME` in `wrangler.jsonc`. Production secrets are `DEEPSEEK_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` and `MCP_BEARER_TOKEN`. Set `TELEGRAM_ADMIN_IDS` for private admin commands. Keep provider calls, text cleaning, and KV operations shared between routes.
 
-## Development
-
-Use Node.js ESM. Keep dependencies minimal.
-
-Useful commands:
-
-```bash
-npm install
-npm test
-npx vercel --prod --yes
-```
-
-`npm test` currently performs a syntax check for the serverless function.
-
-## Environment
-
-Never commit `.env` or real credentials. Use `.env.example` for variable names only.
-
-Required production variables:
-
-- `OPENAI_API_KEY`
-- `OPENAI_MODEL`
-- `TELEGRAM_BOT_TOKEN`
-- `TELEGRAM_BOT_USERNAME`
-- `TELEGRAM_WEBHOOK_SECRET`
-
-## Telegram
-
-The production webhook points to:
-
-```text
-https://mc-tg-bot.vercel.app/api/telegram
-```
-
-If group mentions do not reach the webhook, check BotFather privacy mode with `/setprivacy`.
+See [README.md](README.md) for deployment and webhook configuration. If group mentions do not reach the webhook, check BotFather privacy mode with `/setprivacy`.
