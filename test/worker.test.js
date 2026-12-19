@@ -22,6 +22,9 @@ test("MC World answers retrieve matching text and handle an empty search", { tim
   const { post, sent, modelCalls } = makeWorker(t, {
     minuteLimit: 30,
     knowledge,
+    agent({ messages }) {
+      return messages.at(-1).content === cases[0][0] ? null : {};
+    },
     answer({ messages }) {
       const expected = cases.find(([question]) => question === messages.at(-1).content)?.[2];
       if (!expected) return "Я не знаю ответа. Можно оставить пожелание через /wish.";
@@ -32,17 +35,97 @@ test("MC World answers retrieve matching text and handle an empty search", { tim
     await post({ message: { message_id: index + 1, chat: { id: 700 + index, type: "private" }, from: { id: 38 }, text: question } });
     await waitFor(() => sent.length === index + 1);
     assert.equal(sent[index].text, expected);
-    assert.doesNotMatch(modelCalls.filter((call) => !call.response_format)[index].messages[0].content, /verified:|source:|egorka-dino/);
+    assert.doesNotMatch(modelCalls.filter((call) => !call.tools)[index].messages[0].content, /verified:|source:|egorka-dino/);
   }
   await post({ message: { message_id: 9, chat: { id: 709, type: "private" }, from: { id: 38 }, text: "Есть ли печать чеков в лаунчере?" } });
   await waitFor(() => sent.length === cases.length + 1);
   assert.match(sent.at(-1).text, /не знаю.*\/wish/);
-  assert.equal(modelCalls.filter((call) => !call.response_format).length, cases.length);
+  assert.equal(modelCalls.filter((call) => !call.tools).length, cases.length + 1);
+  assert.match(modelCalls.at(-1).messages[0].content, /Подходящих фрагментов нет/);
+});
+
+test("Telegram uses the model's search query and lets it answer without sources", { timeout: 10000 }, async (t) => {
+  const cases = [
+    ["Привет, у меня лаунчер не обновляется сам, а приходится скачивать его постоянно. Нет кнопки обновиться, есть кнопка скачать. Почему так может быть?", "обновление папка кнопка скачать", /не может обновиться в своей папке/],
+    ["А расскажи, что нового вышло в последней версии лаунчера?", "изменения последняя версия лаунчера", /окно «Что нового»/],
+    ["Расскажи, как установить лаунчер на Mас.", "установка mac файл dmg", /перетащи в Программы/],
+    ["Расскажи, как войти в лаунчер через MCWorld.", "авторизация аккаунт MC World", /закончи вход в браузере/],
+    ["А после этого где её открыть?", "папка установки mac dmg", /перетащи в Программы/],
+    ["Можно ли в лаунчере печатать визитки?", "печать визиток принтер", /Ничего не найдено/],
+    ["Какая завтра будет погода?", "", /Говори только на безопасные темы Minecraft/],
+  ];
+  const { post, worker, sent, modelCalls } = makeWorker(t, {
+    minuteLimit: 30,
+    knowledge: {
+      "launcher/updates.md": "# Обновление лаунчера\n\nЕсли лаунчер не может обновиться в своей папке, нажми «Скачать».\n\nГде посмотреть изменения: открой окно «Что нового».",
+      "launcher/mac.md": "# Установка на macOS\n\nОткрой файл DMG и перетащи в Программы.",
+      "launcher/account.md": "# Авторизация через аккаунт MC World\n\nНажми «Войти через MC World» и закончи вход в браузере.",
+    },
+    agent({ messages, tool_choice }) {
+      const question = messages.findLast(({ role }) => role === "user").content;
+      const [, query, passage] = cases.find(([text]) => text === question);
+      const results = messages.filter(({ role }) => role === "tool");
+      if (!query) return { content: "Давай поговорим о погоде в Minecraft." };
+      if (question === cases[4][0]) {
+        assert.ok(messages.some(({ role, content }) => role === "user" && content === cases[3][0]));
+        if (!results.length) return { tool_calls: [toolCall("retry-empty", "search_knowledge_base", { query: "марсианский экскаватор" })] };
+        if (results.length === 1) assert.match(results[0].content, /Ничего не найдено/);
+      }
+      if (!results.length || question === cases[4][0] && results.length === 1) {
+        assert.equal(tool_choice, "auto");
+        return { tool_calls: [toolCall("search", "search_knowledge_base", { query, question, project: "launcher" })] };
+      }
+      assert.match(results.at(-1).content, passage);
+      return { content: [cases[1][0], cases[5][0]].includes(question) ?
+        "Я не нашёл этого в справке. Предложи идею через /wish." : "Ответ модели." };
+    },
+  });
+  const kv = await worker.getKVNamespace("BOT_KV");
+  for (const [i, [text]] of cases.entries()) {
+    await post({ message: { message_id: i + 1, chat: { id: 700, type: "private" }, from: { id: 38 }, text } });
+    await waitFor(async () => (await kv.get("conversation:700", "json"))?.at(-2)?.text === text);
+  }
+  assert.equal(modelCalls.length, cases.length * 2);
+  assert.ok(modelCalls.every((call) => call.tools.length === 2 && call.thinking.type === "disabled"));
+  assert.match(modelCalls[0].messages[0].content, /Оглавление справки.*Установка на macOS/s);
+  assert.match(sent[1].text, /не нашёл.*\/wish/);
+  assert.match(sent[5].text, /не нашёл.*\/wish/);
+  assert.ok(!modelCalls.at(-1).messages.some(({ role }) => role === "tool"));
+});
+
+test("the agent runs at most three tool calls and forces a final answer", { timeout: 10000 }, async (t) => {
+  const { post, sent, modelCalls } = makeWorker(t, {
+    agent({ messages, tool_choice }) {
+      const results = messages.filter(({ role }) => role === "tool");
+      if (!results.length) return { tool_calls: [1, 2, 3, 4].map((id) =>
+        toolCall(String(id), "search_knowledge_base", { query: "проверка лимита" })) };
+      assert.equal(tool_choice, "none");
+      assert.equal(results.length, 4);
+      assert.match(results[3].content, /Лимит инструментов/);
+      assert.match(results[2].content, /Ничего не найдено/);
+      return { content: "В справке не нашёл. Предложи идею через /wish." };
+    },
+  });
+  await post({ message: { message_id: 1, chat: { id: 700, type: "private" }, from: { id: 38 }, text: "Проверка лимита" } });
+  await waitFor(() => sent.length === 1);
+  assert.equal(modelCalls.length, 2);
+  assert.match(sent[0].text, /не нашёл/);
 });
 
 test("wishes are sanitized, moderated privately, and published only after approval", { timeout: 10000 }, async (t) => {
   const { worker, post, sent, modelCalls, githubCalls, issues } = makeWorker(t, {
     minuteLimit: 40,
+    agent({ messages }) {
+      if (messages.at(-1).role === "tool") {
+        assert.deepEqual(JSON.parse(messages.at(-1).content), { saved: true });
+        return { content: "Записал твоё пожелание." };
+      }
+      if (messages.at(-1).content.includes("закладк")) {
+        const draft = { project: "launcher", title: "Закладки серверов",
+          summary: "Добавить закладки серверов. Анна Иванова @nickname a@example.com +375 29 123 45 67 https://example.com example.org/help" };
+        return { tool_calls: [toolCall("draft", "save_wish_draft", draft), toolCall("duplicate", "save_wish_draft", draft)] };
+      }
+    },
     classify({ text }) {
       if (!text.includes("закладк")) return { is_wish: false };
       return {
@@ -64,14 +147,11 @@ test("wishes are sanitized, moderated privately, and published only after approv
 
   await send("Можно ли сделать факел в Minecraft?");
   assert.equal((await kv.list({ prefix: "wish:" })).keys.length, 0);
-  await send("Хочу закладки в лаунчере, Анна Иванова @nickname https://example.com");
-  await waitFor(() => sent.length === 3);
-  assert.match(sent[2].text, /Записал твоё пожелание/);
-  const classification = modelCalls.find(({ response_format, messages }) =>
-    response_format && messages.at(-1).content.includes("закладк"));
-  assert.doesNotMatch(classification.messages.at(-1).content, /Анна|Иванова|nickname|example\.com/);
+  assert.match(await send("Пожалуйста, закладки в лаунчере, Анна Иванова @nickname https://example.com"), /Записал твоё пожелание/);
+  assert.doesNotMatch(modelCalls[1].messages.at(-1).content, /Анна|Иванова|nickname|example\.com/);
 
-  const first = (await kv.list({ prefix: "wish:draft:" })).keys[0];
+  const { keys: [first, ...duplicates] } = await kv.list({ prefix: "wish:draft:" });
+  assert.equal(duplicates.length, 0);
   const id = first.name.split(":").at(-1);
   const draft = await kv.get(first.name, "json");
   assert.equal(draft.status, "pending");
@@ -122,6 +202,10 @@ function knowledgeModules(fixtures) {
   }];
 }
 
+function toolCall(id, name, args) {
+  return { id, type: "function", function: { name, arguments: JSON.stringify(args) } };
+}
+
 function makeWorker(t, options = {}) {
   const modelCalls = [];
   const sent = [];
@@ -130,7 +214,7 @@ function makeWorker(t, options = {}) {
   const worker = new Miniflare(convertV4MiniflareOptions({
     modulesRoot: fileURLToPath(new URL("../", import.meta.url)),
     modules: [
-      ...["index.js", ...readdirSync(new URL("../src/", import.meta.url))
+      ...["index.js", ...readdirSync(new URL("../src/", import.meta.url), { recursive: true })
         .filter((name) => name.endsWith(".js") && name !== "index.js")]
         .map((name) => ({ type: "ESModule", path: fileURLToPath(new URL("../src/" + name, import.meta.url)) })),
       ...knowledgeModules(options.knowledge),
@@ -165,6 +249,11 @@ function makeWorker(t, options = {}) {
         }
         if (body.messages.at(-1).content === "Сбой модели") {
           return new Response(null, { status: 503 });
+        }
+        if (body.tools) {
+          const message = options.agent?.(body);
+          if (message === null) return new Response(null, { status: 503 });
+          if (message) return Response.json({ choices: [{ message }] });
         }
         return Response.json({ choices: [{ message: { content: options.answer?.(body) ?? "Построй дом из дуба." } }] });
       }
@@ -210,7 +299,8 @@ test("Worker acknowledges a Telegram update and replies using mocked DeepSeek", 
   const kv = await worker.getKVNamespace("BOT_KV");
   await waitFor(async () => (await kv.get("conversation:123")) !== null);
   assert.equal(modelCalls[0].model, "deepseek-flash");
-  assert.doesNotMatch(modelCalls[0].messages[0].content, /MC World/);
+  assert.equal(modelCalls.length, 1);
+  assert.ok(modelCalls[0].tools);
   assert.match(modelCalls[0].messages.at(-1).content, /\[ссылка скрыта\]/);
   assert.equal(sent[0].text, "Построй дом из дуба.");
   assert.equal(sent[0].reply_parameters.message_id, 7);
@@ -230,9 +320,14 @@ test("Worker acknowledges a Telegram update and replies using mocked DeepSeek", 
   const cleared = await (await callMcp("list_website_wishes")).json();
   assert.equal(cleared.result.structuredContent.count, 0);
 
-  await update("Сбой модели");
+  await update("/mc как построить мост?");
   await waitFor(() => sent.length === 4);
-  assert.match(sent[3].text, /Попробуй написать еще раз/);
+  assert.ok(modelCalls.at(-1).tools);
+  assert.equal(modelCalls.at(-1).messages.at(-1).content, "как построить мост?");
+
+  await update("Сбой модели");
+  await waitFor(() => sent.length === 5);
+  assert.match(sent[4].text, /Попробуй написать еще раз/);
 });
 
 test("group webhook filters updates, protects shared context and applies both hourly quotas", { timeout: 10000 }, async (t) => {
@@ -284,7 +379,8 @@ test("group webhook filters updates, protects shared context and applies both ho
   const kv = await worker.getKVNamespace("BOT_KV");
   await waitFor(async () => await kv.get(`group-conversation:${chat.id}`));
   assert.equal(modelCalls.length, 1);
-  assert.doesNotMatch(JSON.stringify(modelCalls[0]), /Анна|Иванова|nickname|example\.com/);
+  assert.ok(modelCalls[0].tools.some(({ function: tool }) => tool.name === "save_wish_draft"));
+  assert.doesNotMatch(JSON.stringify(modelCalls), /Анна|Иванова|nickname|example\.com/);
   assert.match(modelCalls[0].messages.at(-1).content, /как построить ферму/);
   assert.equal(sent.length, 3);
 
