@@ -3,11 +3,10 @@ import { handleCommand, parseCommand } from "./commands.js";
 import {
   applyMembershipChange, GROUP_LIMIT_NOTICE, groupHelp, membershipChange, rememberGroup, reserveGroupReply,
 } from "./groups.js";
-import { createMinecraftAnswer } from "./model.js";
+import { createTelegramAnswer } from "./model.js";
 import { matchesSecret } from "./security.js";
 import { loadHistory, saveHistory } from "./storage.js";
 import { sanitizeGroupText } from "./text.js";
-import { collectWish, WISH_SAVED } from "./wishes.js";
 
 const FALLBACK = "Ой, у меня сейчас лаг, как на сервере с дождем. Попробуй написать еще раз через минутку!";
 
@@ -121,24 +120,14 @@ async function replyToMessage(env, message, text, group) {
       const history = await loadHistory(env, chatId, group);
       const prompt = command.promptText ?? text;
       const safePrompt = group ? sanitizeGroupText(prompt, message.from) : prompt;
-      const modelAnswer = await createMinecraftAnswer(env, safePrompt, undefined, history, { group });
+      const modelAnswer = await createTelegramAnswer(env, safePrompt, history, { group, sender: message.from });
       const answer = group ? sanitizeGroupText(modelAnswer, message.from, 3900) : modelAnswer;
       await send(answer);
-      const context = history.findLast(({ role }) => role === "user")?.text;
-      await Promise.all([
-        saveHistory(env, chatId, [
-          ...history,
-          ...(!group ? [{ role: "user", text: prompt }] : []),
-          { role: "assistant", text: answer },
-        ], group),
-        (async () => {
-          try {
-            if (await collectWish(env, safePrompt, message.from, { context })) await send(WISH_SAVED, false);
-          } catch {
-            console.warn("Automatic wish collection or confirmation failed");
-          }
-        })(),
-      ]);
+      await saveHistory(env, chatId, [
+        ...history,
+        ...(!group ? [{ role: "user", text: prompt }] : []),
+        { role: "assistant", text: answer },
+      ], group);
     } finally {
       await typing;
     }

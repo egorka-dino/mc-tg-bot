@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildKnowledgeIndex, MAX_GZIP_BYTES, MAX_INDEX_BYTES, renderSearchIndex } from "../scripts/kb-build.js";
-import { createKnowledgeSearch, MAX_CONTEXT_LENGTH } from "../src/kb-search.js";
+import { createKnowledgeSearch, MAX_CONTEXT_LENGTH, mergeKnowledgeResults } from "../src/kb-search.js";
 
 // In-memory fixture models the topics covered by the seven original guides.
 const articles = [
@@ -170,4 +170,25 @@ test("build and prompt budgets hold for hundreds of articles and large paragraph
   assert.equal(selected.length, 4);
   assert.ok(selected.join("\n\n").length <= MAX_CONTEXT_LENGTH);
   assert.throws(() => renderSearchIndex([["site/too-long.md", "# Справка\n\n" + "слово ".repeat(500_000)]]), /превысил бюджет/);
+});
+
+test("the generated catalog follows article headings and stays bounded", () => {
+  const manyTopics = Array.from({ length: 250 }, (_, i) => [
+    `site/topic-${i}.md`, `# Как изменить настройку Topic${i}Example?\n\nТекст справки.`,
+  ]);
+  const { topics } = buildKnowledgeIndex([["launcher/updates.md", "# Как обновить лаунчер?\n\nТекст."], ...manyTopics]);
+  assert.equal(topics.launcher, "обновить лаунчер");
+  assert.match(topics.site, /настройку.*topic0example/);
+  assert.doesNotMatch(topics.site, /Текст справки/);
+  assert.ok(topics.site.length <= 2300);
+});
+
+test("the combined search keeps both queries under one passage and character budget", () => {
+  const rewritten = Array.from({ length: 8 }, (_, i) => "Новый " + i + "а".repeat(610));
+  const original = [rewritten[0], ...Array.from({ length: 7 }, (_, i) => "Исходный " + i + "б".repeat(610))];
+  const selected = mergeKnowledgeResults(rewritten, original);
+  assert.deepEqual(selected.slice(0, 3), [rewritten[0], rewritten[1], original[1]]);
+  assert.equal(selected.length, 8);
+  assert.equal(new Set(selected).size, selected.length);
+  assert.ok(selected.join("\n\n").length <= 6000);
 });

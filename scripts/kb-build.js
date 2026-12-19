@@ -10,6 +10,7 @@ export const INDEX_FILE = "search-index.js";
 export const MAX_INDEX_BYTES = 2_500_000;
 export const MAX_GZIP_BYTES = 2_000_000;
 const MAX_PASSAGE_LENGTH = 620;
+const MAX_PROJECT_TOPICS_LENGTH = 2_300;
 
 function* sections(markdown, title) {
   let headings = [];
@@ -44,6 +45,19 @@ function* passages(body) {
   if (body) yield body;
 }
 
+function summarizeTopics(titles) {
+  const topics = [...new Set(titles.map((title) => title
+    .replace(/^(?:как|где|куда|когда|почему|можно ли|что делать, если)\s+/iu, "")
+    .replace(/[?!]+$/u, "")))];
+  const headings = topics.join("; ");
+  if (headings.length <= MAX_PROJECT_TOPICS_LENGTH) return headings;
+
+  const keywords = [...new Set(headings.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu))].join(" ");
+  if (keywords.length <= MAX_PROJECT_TOPICS_LENGTH) return keywords;
+  const end = keywords.lastIndexOf(" ", MAX_PROJECT_TOPICS_LENGTH - 1);
+  return keywords.slice(0, end < 0 ? MAX_PROJECT_TOPICS_LENGTH - 1 : end) + "…";
+}
+
 export function buildKnowledgeIndex(articles) {
   const documents = [];
   const chunks = [];
@@ -70,7 +84,10 @@ export function buildKnowledgeIndex(articles) {
       }
     }
   }
-  return { documents, chunks, averageLength: totalLength / (chunks.length || 1), postings: Object.fromEntries(postings) };
+  const topics = Object.fromEntries(Object.keys(projects).map((project) => [project, summarizeTopics(
+    documents.filter(([path]) => path.startsWith(project + "/")).map(([, title]) => title),
+  )]));
+  return { documents, chunks, averageLength: totalLength / (chunks.length || 1), postings: Object.fromEntries(postings), topics };
 }
 
 export function renderSearchIndex(articles) {

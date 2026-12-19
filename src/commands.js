@@ -99,7 +99,7 @@ async function handleWishCommand(env, message, { args }) {
   let answer = "Напиши пожелание после команды: /wish хочу карту сервера на сайте";
   if (args) {
     try {
-      if (await collectWish(env, args, message.from, { explicit: true })) answer = WISH_SAVED;
+      if (await collectWish(env, args, message.from)) answer = WISH_SAVED;
     } catch {
       console.warn("Explicit wish collection failed");
       answer = "Сейчас не получилось записать пожелание. Попробуй ещё раз через минутку.";
