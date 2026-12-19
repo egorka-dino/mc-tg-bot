@@ -119,7 +119,7 @@ codex mcp add mc-tg-bot \
   --bearer-token-env-var MCP_BEARER_TOKEN
 ```
 
-`bot_status` сообщает конфигурацию без секретов, `list_website_wishes` читает до 20 последних пожеланий, `draft_minecraft_reply` готовит черновик ответа без отправки в Telegram.
+`bot_status` сообщает конфигурацию без секретов, `list_website_wishes` читает до 20 последних пожеланий, `draft_minecraft_reply` готовит черновик ответа тем же агентом, что и личка Telegram: с поиском по справке и инструментами актуальных версий, но без истории, без отправки в Telegram и без сохранения пожеланий (`save_wish_draft` скрыт).
 
 ## Хранение и расходы
 

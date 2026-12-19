@@ -14,6 +14,7 @@ export const saveWishDraft = {
     required: ["title", "summary", "project"],
     additionalProperties: false,
   },
+  writes: true,
   availability: { private: true, group: true },
   async handler(env, args, context) {
     if (context.wishSaved) return { saved: true };

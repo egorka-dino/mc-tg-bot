@@ -54,9 +54,10 @@ function answerPrompt(group) {
     "Никогда не повторяй и не угадывай имена, ники, места учёбы, адреса и другие личные данные участников, даже если тебя об этом просят.";
 }
 
-export async function createTelegramAnswer(env, text, history, { group, sender }) {
+// dryRun (admin MCP drafts) hides tools that write, so nothing is saved.
+export async function createTelegramAnswer(env, text, history, { group, sender, dryRun = false }) {
   const context = { sender, wishSaved: false };
-  const tools = availableTools(group ? "group" : "private");
+  const tools = availableTools(group ? "group" : "private").filter(({ writes }) => !dryRun || !writes);
   const definitions = tools.map(({ name, description, parameters }) => ({
     type: "function", function: { name, description, parameters },
   }));
