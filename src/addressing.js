@@ -22,6 +22,10 @@ export function getMessageText(message) {
   return text.trim().slice(0, MAX_INPUT_LENGTH);
 }
 
+export function isGroup(chat) {
+  return chat?.type === "group" || chat?.type === "supergroup";
+}
+
 export function getChatMode(message, text, botUsername) {
   const chatType = message?.chat?.type;
 
@@ -33,7 +37,7 @@ export function getChatMode(message, text, botUsername) {
     };
   }
 
-  if (chatType !== "group" && chatType !== "supergroup") {
+  if (!isGroup(message?.chat)) {
     return {
       shouldReply: false,
       promptText: text,
@@ -44,8 +48,8 @@ export function getChatMode(message, text, botUsername) {
   const isReplyToBot =
     message?.reply_to_message?.from?.is_bot &&
     normalizeUsername(message.reply_to_message.from.username) === botUsername;
-  const mentionPattern = new RegExp(`(^|\\s)@${escapeRegExp(botUsername)}\\b`, "i");
-  const hasMention = mentionPattern.test(text);
+  const mentionPattern = new RegExp(`(^|[^a-z0-9_@.+-])@${escapeRegExp(botUsername)}(?![a-z0-9_])`, "i");
+  const hasMention = mentionPattern.test(text.replace(/(?:https?:\/\/|www\.)\S+/gi, ""));
   const commandMode = getGroupCommandMode(text, botUsername);
   const hasCommandForBot = commandMode.shouldReply;
 

@@ -1,4 +1,6 @@
 import { clearWishes, loadWishes, saveWish } from "./storage.js";
+import { isGroup } from "./addressing.js";
+import { groupHelp, groupListText } from "./groups.js";
 import { MAX_WISH_LENGTH, sanitizeText, trimTelegramMessage } from "./text.js";
 
 export async function handleCommand(env, message, text) {
@@ -28,11 +30,18 @@ export async function handleCommand(env, message, text) {
     return handleClearWishesCommand(env, message);
   }
 
+  if (parsedCommand.command === "/groups") {
+    const answer = message.chat.type !== "private" ? "" :
+      isAdmin(env, message.from?.id) ? await groupListText(env) : "Эта команда доступна только администратору.";
+    return { handled: true, command: "/groups", answer };
+  }
+
   if (parsedCommand.command === "/start" || parsedCommand.command === "/help") {
     return {
       handled: true,
       command: parsedCommand.command,
-      answer: "Привет! Я помогу с постройками, крафтом и другими вопросами про Minecraft. " +
+      answer: isGroup(message.chat) ? groupHelp(env) :
+        "Привет! Я помогу с постройками, крафтом и другими вопросами про Minecraft. " +
         "Напиши вопрос после /mc или /minecraft. Есть идея для сайта? Напиши /wish и своё пожелание.",
     };
   }
