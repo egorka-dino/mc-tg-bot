@@ -6,18 +6,47 @@ export function normalize(text) {
   return text.toLowerCase().replace(/ё/g, "е");
 }
 
-// Synonyms describe player actions. Keep project names and article topics out of this list.
-export function tokenize(text) {
-  const words = normalize(text)
+function words(text) {
+  return normalize(text)
     .replace(/\bwi[ -]?fi\b/g, "wifi")
     .replace(/вай[ -]?фай/gu, "wifi")
+    .replace(/(?<![\p{L}\p{N}])[bб][eе][dд][rр][oо][cс]?[kк](?:[ -]издание)?(?![\p{L}\p{N}])/gu, "bedrock")
+    .replace(/(?<![\p{L}\p{N}])мак(?![\p{L}\p{N}])/gu, "mac")
     .replace(/(?<![\p{L}\p{N}])(?:не|перестал[аио]?)\s+(?:запус|откры|работ)\p{L}*/gu, " сбой ")
     .replace(/(?<![\p{L}\p{N}])(?:скач|загруз|установ)\p{L}*/gu, " загрузка ")
     .replace(/(?<![\p{L}\p{N}])(?:вход|войти|подключ)\p{L}*/gu, " вход ")
     .replace(/(?<![\p{L}\p{N}])(?:смен|поменя|измен)\p{L}*/gu, " изменить ")
     .match(/[\p{L}\p{N}]+/gu) ?? [];
-  return words.filter((word) => word.length >= 2 && !stopWords.has(word) && !/^\d+$/.test(word)).map((word) => {
-    const stem = word.replace(endings, "");
-    return stem.length >= 3 ? stem : word;
-  });
+}
+
+function stemWord(word) {
+  if (word.length < 2 || stopWords.has(word) || /^\d+$/.test(word)) return "";
+  const stem = word.replace(endings, "");
+  return stem.length >= 3 ? stem : word;
+}
+
+export function tokenize(text) {
+  return words(text).map(stemWord).filter(Boolean);
+}
+
+const cyrillic = "авекмнорстухіјѕ";
+const latin = "abekmhopctyxijs";
+
+function convertLookalikes(word, from, to) {
+  return word.replace(/./gu, (letter) => to[from.indexOf(letter)] ?? letter);
+}
+
+export function queryTermGroups(text) {
+  const groups = new Map();
+  for (const word of words(text)) {
+    const term = stemWord(word);
+    if (!term) continue;
+    if (!groups.has(term)) groups.set(term, new Set([term]));
+    if (!/\p{Script=Latin}/u.test(word) || !/\p{Script=Cyrillic}/u.test(word)) continue;
+    const forms = groups.get(term);
+    for (const variant of [convertLookalikes(word, cyrillic, latin), convertLookalikes(word, latin, cyrillic)]) {
+      for (const token of tokenize(variant)) forms.add(token);
+    }
+  }
+  return [...groups];
 }

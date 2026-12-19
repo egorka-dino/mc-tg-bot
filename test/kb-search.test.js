@@ -57,10 +57,50 @@ test("irrelevant product requests and general Minecraft questions have no passag
   }
 });
 
-test("explicit project filters apply even when another project matches", () => {
-  assert.deepEqual(search("Как снять плащ в гардеробе лаунчера?"), { aboutProduct: true, chunks: [] });
-  assert.deepEqual(search("Есть ли шейдеры Iris на сайте?"), { aboutProduct: true, chunks: [] });
+test("the other project can supply relevant passages", () => {
+  assert.match(search("Как снять плащ в гардеробе лаунчера?").chunks[0], /^\[Сайт\]/);
+  assert.match(search("Есть ли шейдеры Iris на сайте?").chunks[0], /^\[Лаунчер\]/);
   assert.match(search("На сайте и в лаунчере есть шейдеры Iris?").chunks[0], /^\[Лаунчер\]/);
+});
+
+const auditSearch = createKnowledgeSearch(buildKnowledgeIndex([
+  ...articles,
+  ["site/launcher-mac.md", "# Как установить MC World Launcher на Mac?\n\nНа странице скачивания выбери Mac. Открой DMG и перетащи лаунчер в папку Программы."],
+  ["site/launcher-account.md", "# Аккаунт MC World\n\n## Как выйти на другом компьютере?\n\nНа сайте открой Мой ник, найди нужный вход и нажми Выйти из лаунчера."],
+  ["site/faq.md", "# Частые вопросы про MC World\n\n## Как обновить старый лаунчер на Windows?\n\nДля версии 0.2.3 и старше скачай и установи новую версию один раз.\n\n## Лаунчер работает на телефоне?\n\nСайт предлагает лаунчер для Mac и Windows.\n\n## Сид подходит для Bedrock?\n\nПоиск рассчитан на стандартный мир Java 26.3."],
+]));
+
+for (const [question, passage] of [
+  ["Как установить лаунчер на мак?", /папку Программы/],
+  ["Как обновить старый лаунчер на Windows?", /версии 0\.2\.3 и старше/],
+  ["Как выйти из лаунчера на другом компьютере?", /найди нужный вход/],
+  ["Лаунчер работает на телефоне?", /лаунчер для Mac и Windows/],
+  ...["Bedрок", "Bedrock", "бедрок", "бедрок-издание"].map((edition) => [
+    `Сид подходит для ${edition}?`, /стандартный мир Java 26\.3/,
+  ]),
+]) {
+  test(question, () => {
+    const result = auditSearch(question);
+    assert.equal(result.aboutProduct, true);
+    assert.ok(result.chunks.some((chunk) => chunk.startsWith("[Сайт]") && passage.test(chunk)));
+  });
+}
+
+test("a named project breaks ties between relevant passages", () => {
+  const markdown = "# Список сборок\n\nОткрой список сборок.";
+  const searchTied = createKnowledgeSearch(buildKnowledgeIndex([
+    ["launcher/builds.md", markdown],
+    ["site/builds.md", markdown],
+    ["site/workshop.md", "# Мастерская\n\nНарисуй текстуру предмета."],
+  ]));
+  assert.match(searchTied("Где список сборок в лаунчере?").chunks[0], /^\[Лаунчер\]/);
+  assert.match(searchTied("Где список сборок на сайте?").chunks[0], /^\[Сайт\]/);
+  assert.match(auditSearch("Где список сборок в лаунчере?").chunks[0], /^\[Лаунчер\]/);
+});
+
+test("mixed-script words match Latin or Cyrillic spellings", () => {
+  assert.match(search("Где скачать лаунчер на Wіndоws?").chunks[0], /Для Windows скачай установщик/);
+  assert.match(search("Как снять плащ в гaрдeробе?").chunks[0], /Чтобы снять плащ/);
 });
 
 test("section titles and FAQ affect rankings, and metadata stays out of the index", () => {
