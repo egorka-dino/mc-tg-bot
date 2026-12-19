@@ -86,7 +86,7 @@ test("Telegram uses the model's search query and lets it answer without sources"
     await waitFor(async () => (await kv.get("conversation:700", "json"))?.at(-2)?.text === text);
   }
   assert.equal(modelCalls.length, cases.length * 2);
-  assert.ok(modelCalls.every((call) => call.tools.length === 2 && call.thinking.type === "disabled"));
+  assert.ok(modelCalls.every((call) => call.tools.length === 5 && call.thinking.type === "disabled"));
   assert.match(modelCalls[0].messages[0].content, /Оглавление справки.*Установка на macOS/s);
   assert.match(sent[1].text, /не нашёл.*\/wish/);
   assert.match(sent[5].text, /не нашёл.*\/wish/);
@@ -261,6 +261,10 @@ function makeWorker(t, options = {}) {
         if (url.pathname === "/botfake-token/sendMessage") sent.push(body);
         return Response.json({ ok: true });
       }
+      if (options.external && /^(launchermeta|launchercontent)\.mojang\.com$/.test(url.hostname)
+        || options.external && url.pathname.includes("/releases/") && request.method === "GET") {
+        return options.external(url, request);
+      }
       if (url.origin === "https://api.github.com") {
         githubCalls.push({ method: request.method, path: url.pathname, body, auth: request.headers.get("Authorization") });
         if (url.pathname.endsWith("/labels/wish")) return Response.json({ name: "wish" });
@@ -419,3 +423,36 @@ async function waitFor(check) {
   }
   assert.fail("Worker background task did not finish");
 }
+
+test("release tools answer in private chats and groups, with one cached request per source", { timeout: 15000 }, async (t) => {
+  const hits = [];
+  const { post, sent, modelCalls } = makeWorker(t, {
+    minuteLimit: 30,
+    bindings: { TELEGRAM_BOT_USERNAME: "minecraft_bot" },
+    external(url) {
+      hits.push(url.href);
+      if (url.pathname.endsWith("version_manifest_v2.json")) return Response.json({
+        latest: { release: "26.4.1", snapshot: "26.5-snapshot-1" },
+        versions: [
+          { id: "26.5-snapshot-1", type: "snapshot", releaseTime: "2026-12-18T10:00:00+00:00", url: "https://x" },
+          { id: "26.4.1", type: "release", releaseTime: "2026-12-17T14:36:40+00:00", url: "https://x" },
+        ],
+      });
+      return new Response(null, { status: 503 });
+    },
+    agent({ messages }) {
+      const results = messages.filter(({ role }) => role === "tool");
+      if (!results.length) return { tool_calls: [toolCall("v", "get_minecraft_versions", {})] };
+      return { content: `Последняя версия ${JSON.parse(results.at(-1).content).latest_release.id}` };
+    },
+  });
+  await post({ message: { message_id: 1, chat: { id: 800, type: "private" }, from: { id: 40 }, text: "Какая последняя версия Minecraft?" } });
+  await waitFor(() => sent.length === 1);
+  assert.equal(sent[0].text, "Последняя версия 26.4.1");
+  await post({ message: { message_id: 2, chat: { id: -800, type: "supergroup", title: "G" }, from: { id: 41 },
+    text: "@minecraft_bot какая последняя версия Minecraft?" } });
+  await waitFor(() => sent.length === 2);
+  assert.equal(sent[1].text, "Последняя версия 26.4.1");
+  assert.ok(modelCalls[0].tools.some(({ function: tool }) => tool.name === "get_launcher_release"));
+  assert.equal(hits.length, 1, "the second request is served from the Cache API");
+});
