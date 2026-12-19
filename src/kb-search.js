@@ -1,7 +1,8 @@
-import { normalize, tokenize } from "./kb-terms.js";
+import { normalize, queryTermGroups, tokenize } from "./kb-terms.js";
 
 export const MAX_CONTEXT_LENGTH = 2_500;
 const MAX_CHUNKS = 4;
+const PROJECT_BOOST = 1.2;
 const PRODUCT_WORDS = /(?<![\p{L}\p{N}])(?:mc[\s-]*world|launcher|лаунчер\p{L}*|сайт\p{L}*)(?![\p{L}\p{N}])/gu;
 const PRODUCT_AREAS = /(?<![\p{L}\p{N}])(?:мастерск\p{L}*|гардероб\p{L}*)(?![\p{L}\p{N}])/u;
 const COMMON_ACTIONS = new Set(tokenize("загрузка играть открыть войти сделать выбрать нажать найти изменить"));
@@ -46,24 +47,29 @@ export function createKnowledgeSearch({ documents, chunks, averageLength, postin
     const site = productWords.some((word) => word.startsWith("сайт"));
     const explicit = productWords.length > 0 || PRODUCT_AREAS.test(query);
     const project = launcher === site ? "" : launcher ? "launcher/" : "site/";
-    const terms = [...new Set(tokenize(query.replace(PRODUCT_WORDS, " ")))].slice(0, 32);
+    const terms = queryTermGroups(query.replace(PRODUCT_WORDS, " ")).slice(0, 32);
     if (!terms.length) return explicit ? { aboutProduct: true, chunks: [] } : EMPTY_RESULT;
-    const meaningfulTerms = terms.filter((term) => !COMMON_ACTIONS.has(term)).length;
+    const meaningfulTerms = terms.filter(([term]) => !COMMON_ACTIONS.has(term)).length;
 
     const candidates = new Map();
-    for (const queryTerm of terms) {
+    for (const [queryTerm, forms] of terms) {
       const byChunk = new Map();
-      const dictionary = queryTerm.length < 4 ? [queryTerm] : prefixes.get(queryTerm.slice(0, 2)) ?? [];
-      for (const term of dictionary) {
-        const similarity = termSimilarity(queryTerm, term);
-        if (!similarity || !Object.hasOwn(postings, term)) continue;
+      const similarities = new Map();
+      for (const form of forms) {
+        const words = form.length < 4 ? [form] : prefixes.get(form.slice(0, 2)) ?? [];
+        for (const word of words) {
+          const similarity = termSimilarity(form, word);
+          if (similarity > (similarities.get(word) ?? 0)) similarities.set(word, similarity);
+        }
+      }
+      for (const [term, similarity] of similarities) {
+        if (!Object.hasOwn(postings, term)) continue;
         const row = postings[term];
         const frequency = row.length / 3;
         const idf = Math.log1p((chunks.length - frequency + 0.5) / (frequency + 0.5));
         for (let i = 0; i < row.length; i += 3) {
           const [id, count, heading] = [row[i], row[i + 1], row[i + 2]];
-          const [documentId, , , length] = chunks[id];
-          if (project && !documents[documentId][0].startsWith(project)) continue;
+          const length = chunks[id][3];
           const tf = count + 1.8 * heading;
           const bm25 = idf * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * length / (averageLength || 1)));
           const score = bm25 * similarity;
@@ -87,14 +93,15 @@ export function createKnowledgeSearch({ documents, chunks, averageLength, postin
       const meaningful = hits.filter(({ queryTerm }) => !COMMON_ACTIONS.has(queryTerm));
       const score = hits.reduce((sum, hit) => sum + hit.score, 0) * (chunks[id][4] ? 1.2 : 1);
       if (meaningful.length < meaningfulTerms * 0.8) continue;
-      const downloadHeading = terms.length === 1 && terms[0] === download && hits[0].heading;
+      const downloadHeading = terms.length === 1 && terms[0][0] === download && hits[0].heading;
       if (explicit) {
         if ((!meaningful.length && !downloadHeading) || score < 0.7) continue;
       } else {
         const distinct = meaningful.filter(({ queryTerm }) => !GAME_NAMES.has(queryTerm));
         if (distinct.length < 2 || !distinct.some(({ similarity }) => similarity === 1) || score < 3.2) continue;
       }
-      ranked.push({ id, score });
+      const path = documents[chunks[id][0]][0];
+      ranked.push({ id, score: project && path.startsWith(project) ? score * PROJECT_BOOST : score });
     }
     ranked.sort((a, b) => b.score - a.score || a.id - b.id);
 
