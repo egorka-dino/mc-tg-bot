@@ -28,11 +28,21 @@ curl -fsS http://localhost:8787/telegram \
 
 ## База знаний и пожелания
 
-Ответы о лаунчере и сайте опираются на статьи в [kb/](kb/README.md). Когда ответа в статьях нет, бот предлагает `/wish`. Он также проверяет похожие на пожелания сообщения в разговоре и сохраняет обезличенные черновики.
+Ответы о лаунчере и сайте опираются на [копию пользовательских статей](kb/README.md), которую workflow загружает из `docs/user-guide/` обоих проектов. Когда ответа в статьях нет, бот предлагает `/wish`. Он также проверяет похожие на пожелания сообщения в разговоре и сохраняет обезличенные черновики.
 
 В личке с ботом администратор открывает `/wishes` и копирует номер черновика. `/approve <номер>` создаёт задачу или возвращает ссылку на существующую. Для черновика с проектом `unknown` добавьте `launcher` или `site`. `/reject <номер>` отклоняет черновик. Перед публикацией прочитайте его и отклоните, если в тексте остались личные данные.
 
 Для публикации создайте [fine-grained personal access token](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-fine-grained-personal-access-token) с владельцем `egorka-dino`. Выберите только `mc-world-launcher` и `MC-World`, в правах репозиториев включите только **Issues → Read and write**. Проверьте, что в обоих репозиториях включены Issues и есть метка `wish`. Добавьте токен как секрет Worker `GITHUB_TOKEN` через Cloudflare Dashboard или интерактивно командой `npx wrangler secret put GITHUB_TOKEN`.
+
+## Автоматическая сборка и деплой
+
+Сначала влейте PR со статьями в обоих проектах-источниках. В GitHub настройте секреты на уровне репозиториев:
+
+- В боте — `KB_READ_TOKEN`, fine-grained PAT с **Contents → Read-only** только для `egorka-dino/mc-world-launcher` и `egorka-dino/MC-World`. Этот доступ нужен для чтения приватного сайта.
+- В обоих проектах-источниках — `BOT_DISPATCH_TOKEN`, отдельный fine-grained PAT с **Contents → Read and write** только для `egorka-dino/mc-tg-bot`. Это минимальное право GitHub API для `repository_dispatch`. Без токена отправка события пропускается.
+- В боте — `CLOUDFLARE_ACCOUNT_ID` и `CLOUDFLARE_API_TOKEN` для деплоя. Для действующего Worker достаточно роли **Editor**, ограниченной этим Worker. [Права Cloudflare для Wrangler](https://developers.cloudflare.com/workers/authorization/#use-granular-permissions-with-wrangler).
+
+Workflow **Cloudflare Worker** на `main` загружает статьи, проверяет их, запускает тесты и собирает Worker при push, ручном запуске и событии `kb-updated`. Wrangler публикует сборку, только когда заданы оба секрета Cloudflare. PR и запуск с другой ветки проверяют снимок из Git.
 
 ## Миграция и первый деплой
 
@@ -40,7 +50,7 @@ curl -fsS http://localhost:8787/telegram \
 
 1. Создайте KV в своём аккаунте через `npx wrangler kv namespace create BOT_KV`. Укажите ID KV в [wrangler.jsonc](wrangler.jsonc), задайте реальный `TELEGRAM_BOT_USERNAME` без `@` и добавьте изменения конфигурации в `main`.
 2. В игнорируемом Git файле `.env.production.local` задайте `DEEPSEEK_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, отдельный `MCP_BEARER_TOKEN` и `GITHUB_TOKEN`. При необходимости добавьте `TELEGRAM_ADMIN_IDS` со списком ID через запятую. Секрет вебхука должен содержать только буквы ASCII, цифры, дефис или подчёркивание.
-3. Выполните `npx wrangler deploy --secrets-file .env.production.local` и проверьте `GET /` по HTTPS-адресу Worker. Для следующих запусков из GitHub задайте секреты репозитория `CLOUDFLARE_API_TOKEN` и `CLOUDFLARE_ACCOUNT_ID`, затем запускайте workflow **Cloudflare Worker** вручную с `main`. PR запускает тесты и dry-run.
+3. Для первого локального деплоя выполните `npm run kb:sync && npm run kb:check && npm test`, затем `npx wrangler deploy --secrets-file .env.production.local`. Проверьте `GET /` по HTTPS-адресу Worker. Для автоматических деплоев настройте секреты GitHub из раздела ниже.
 4. Переключите вебхук командой ниже с тем же секретом, что установили в Worker. Затем проверьте `getWebhookInfo` и отправьте боту тестовый вопрос в личке и обращение в группе.
 
 ```bash

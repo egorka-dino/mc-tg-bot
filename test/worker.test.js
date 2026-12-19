@@ -3,34 +3,40 @@ import { readdirSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { convertV4MiniflareOptions, Miniflare, Response } from "miniflare";
+import { renderIndex } from "../scripts/kb-files.js";
 
 test("MC World answers retrieve matching text and handle an empty search", { timeout: 10000 }, async (t) => {
   const cases = [
-    ["Как установить MC World Launcher на Windows?", "пройди шаги мастера"],
-    ["Как войти на сервер в лаунчере?", "попробует разбудить"],
-    ["Как скачать шейдеры в лаунчере?", "Iris и Sodium"],
-    ["Как сделать пластинку в Мастерской?", "и ресурспак, и датапак"],
-    ["Как снять плащ в гардеробе лаунчера?", "Без плаща"],
-    ["Как играть в браузере на сайте MC World?", "Save and Quit to Title"],
-    ["Лаунчер пишет: не нашли Java", "выбери «Автоматически»"],
+    ["Как установить MC World Launcher на Windows?", "launcher/install.md", "Скачай установщик для Windows."],
+    ["Как войти на сервер в лаунчере?", "launcher/play.md", "Лаунчер разбудит сервер перед входом."],
+    ["Как скачать шейдеры в лаунчере?", "launcher/mods.md", "Для шейдеров лаунчер добавит Iris."],
+    ["Как сделать пластинку в Мастерской?", "site/workshop.md", "Для пластинки скачай и ресурспак, и датапак."],
+    ["Как снять плащ в гардеробе лаунчера?", "site/profile.md", "В гардеробе выбери «Без плаща»."],
+    ["Как играть в браузере на сайте MC World?", "site/browser-play.md", "Сохрани мир через Save and Quit to Title."],
+    ["Лаунчер пишет: не нашли Java", "launcher/troubleshooting.md", "В настройках Java выбери «Автоматически»."],
+    ["Где таймер в лаунчере?", "launcher/timer.md", "Таймер показывает длительность игры."],
   ];
+  const knowledge = Object.fromEntries(cases.map(([, path, excerpt]) => [
+    path, `---\nverified: 2026-12-19\nsource: egorka-dino/example@1234567\n---\n# Подсказка\n\n${excerpt}\n`,
+  ]));
   const { post, sent, modelCalls } = makeWorker(t, {
     minuteLimit: 30,
+    knowledge,
     answer({ messages }) {
-      const expected = cases.find(([question]) => question === messages.at(-1).content)?.[1];
+      const expected = cases.find(([question]) => question === messages.at(-1).content)?.[2];
       if (!expected) return "Я не знаю ответа. Можно оставить пожелание через /wish.";
       return messages[0].content.includes(expected) ? expected : "Материал не найден.";
     },
   });
-  for (const [index, [question, expected]] of cases.entries()) {
+  for (const [index, [question, , expected]] of cases.entries()) {
     await post({ message: { message_id: index + 1, chat: { id: 700 + index, type: "private" }, from: { id: 38 }, text: question } });
     await waitFor(() => sent.length === index + 1);
     assert.equal(sent[index].text, expected);
     assert.doesNotMatch(modelCalls.filter((call) => !call.response_format)[index].messages[0].content, /verified:|source:|egorka-dino/);
   }
-  await post({ message: { message_id: 8, chat: { id: 708, type: "private" }, from: { id: 38 }, text: "Есть ли печать чеков в лаунчере?" } });
-  await waitFor(() => sent.length === 8);
-  assert.match(sent[7].text, /не знаю.*\/wish/);
+  await post({ message: { message_id: 9, chat: { id: 709, type: "private" }, from: { id: 38 }, text: "Есть ли печать чеков в лаунчере?" } });
+  await waitFor(() => sent.length === cases.length + 1);
+  assert.match(sent.at(-1).text, /не знаю.*\/wish/);
   assert.equal(modelCalls.filter((call) => !call.response_format).length, cases.length);
 });
 
@@ -108,6 +114,25 @@ test("wishes are sanitized, moderated privately, and published only after approv
   assert.equal(issues.length, 2);
 });
 
+function knowledgeModules(fixtures) {
+  const directory = new URL("../kb/", import.meta.url);
+  const index = { type: "ESModule", path: fileURLToPath(new URL("articles.js", directory)) };
+  if (fixtures) {
+    return [
+      { ...index, contents: renderIndex(Object.keys(fixtures)) },
+      ...Object.entries(fixtures).map(([name, contents]) => ({
+        type: "Text", path: fileURLToPath(new URL(name, directory)), contents,
+      })),
+    ];
+  }
+  return [
+    index,
+    ...["launcher", "site"].flatMap((project) =>
+      readdirSync(new URL(project + "/", directory)).filter((name) => name.endsWith(".md"))
+        .map((name) => ({ type: "Text", path: fileURLToPath(new URL(`${project}/${name}`, directory)) }))),
+  ];
+}
+
 function makeWorker(t, options = {}) {
   const modelCalls = [];
   const sent = [];
@@ -119,11 +144,7 @@ function makeWorker(t, options = {}) {
       ...["index.js", ...readdirSync(new URL("../src/", import.meta.url))
         .filter((name) => name.endsWith(".js") && name !== "index.js")]
         .map((name) => ({ type: "ESModule", path: fileURLToPath(new URL("../src/" + name, import.meta.url)) })),
-      ...["launcher", "site"].flatMap((project) => {
-        const directory = new URL(`../kb/${project}/`, import.meta.url);
-        return readdirSync(directory).filter((name) => name.endsWith(".md"))
-          .map((name) => ({ type: "Text", path: fileURLToPath(new URL(name, directory)) }));
-      }),
+      ...knowledgeModules(options.knowledge),
     ],
     compatibilityDate: "2026-12-19",
     compatibilityFlags: ["nodejs_compat"],

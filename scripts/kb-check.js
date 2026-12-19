@@ -1,8 +1,8 @@
 import { readFile, readdir } from "node:fs/promises";
 
-const projects = { launcher: "mc-world-launcher", site: "MC-World" };
-const index = await readFile(new URL("../src/kb.js", import.meta.url), "utf8");
-const imported = new Set([...index.matchAll(/"\.\.\/kb\/((?:launcher|site)\/[^"]+\.md)"/g)].map((match) => match[1]));
+import { projects, renderIndex } from "./kb-files.js";
+
+const paths = [];
 const forbidden = [
   ["URL или внутренний адрес", /(?:https?:\/\/|www\.|localhost\b|\b(?:10|127)\.\d+\.\d+\.\d+\b|\b192\.168\.\d+\.\d+\b|\b172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+\b|\b[\w-]+\.(?:internal|local|lan)\b|\/(?:api\/admin|admin)(?:\b|\/))/iu],
   ["ключ или токен", /(?:\b(?:gh[pousr]_|github_pat_|sk-)[\w-]{12,}|\b\d{6,}:AA[\w-]{20,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bBearer\s+[\w.~-]{8,}|\b(?:[\w-]*TOKEN|[\w-]*SECRET|[\w-]*API[_-]?KEY|PASSWORD)\s*[:=])/iu],
@@ -31,14 +31,15 @@ for (const [project, repo] of Object.entries(projects)) {
     }
     if (!valid) errors.push(`kb/${path}: укажи verified и source в начале файла`);
     if (!header?.[2].replace(/^\s*#.*$/gm, "").trim()) errors.push(`kb/${path}: нет текста статьи`);
-    if (!imported.delete(path)) errors.push(`kb/${path}: добавь импорт в src/kb.js`);
+    paths.push(path);
     for (const [reason, pattern] of forbidden) {
       if (pattern.test(content)) errors.push(`kb/${path}: найдено запрещённое содержимое (${reason})`);
     }
   }
 }
 
-for (const path of imported) errors.push(`kb/${path}: импортирован отсутствующий документ`);
+const index = await readFile(new URL("../kb/articles.js", import.meta.url), "utf8").catch(() => "");
+if (index !== renderIndex(paths)) errors.push("kb/articles.js устарел. Запусти npm run kb:sync.");
 if (errors.length) {
   console.error(errors.join("\n"));
   process.exitCode = 1;

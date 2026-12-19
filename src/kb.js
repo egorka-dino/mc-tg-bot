@@ -1,21 +1,18 @@
-import install from "../kb/launcher/install.md";
-import play from "../kb/launcher/play.md";
-import mods from "../kb/launcher/mods.md";
-import troubleshooting from "../kb/launcher/troubleshooting.md";
-import workshop from "../kb/site/workshop.md";
-import profile from "../kb/site/profile.md";
-import browserPlay from "../kb/site/browser-play.md";
+import articles from "../kb/articles.js";
 
-const topics = [
-  ["launcher", install, /установ|скача|windows|macos|макбук|вход|войти|ник/u],
-  ["launcher", play, /игра|игру|запус|сервер|спит|просну|сборк/u],
-  ["launcher", mods, /мод[ыаов ]|каталог|fabric|шейдер|ресурс.?пак|датапак|пак мастерск/u],
-  ["launcher", troubleshooting, /ошибк|не (?:скача|откры|работ|запус|нашли)|интернет|места|wifi|wi-fi|java/u],
-  ["site", workshop, /мастерск|текстур|пластин|картин|предмет|набор|датапак|ресурс.?пак/u],
-  ["site", profile, /профил|гардероб|плащ|скин|ник/u],
-  ["site", browserPlay, /mc world play|браузер|singleplayer|сохран/u],
-].map(([project, markdown, keywords]) => ({
-  project, keywords, chunks: markdown.replace(/^---\n[\s\S]*?\n---\n/, "").trim().split(/\n\n+/),
+const aliases = new Map([
+  ["launcher/install.md", /установ|скача|windows|macos|макбук|вход|войти|ник/u],
+  ["launcher/play.md", /игра|игру|запус|сервер|спит|просну|сборк/u],
+  ["launcher/mods.md", /мод[ыаов ]|каталог|fabric|шейдер|ресурс.?пак|датапак|пак мастерск/u],
+  ["launcher/troubleshooting.md", /ошибк|не (?:скача|откры|работ|запус|нашли)|интернет|места|wifi|wi-fi|java/u],
+  ["site/workshop.md", /мастерск|текстур|пластин|картин|предмет|набор|датапак|ресурс.?пак/u],
+  ["site/profile.md", /профил|гардероб|плащ|скин|ник/u],
+  ["site/browser-play.md", /mc world play|браузер|singleplayer|сохран/u],
+]);
+const topics = articles.map(([path, markdown]) => ({
+  project: path.split("/")[0],
+  keywords: aliases.get(path),
+  chunks: markdown.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").trim().split(/\r?\n(?:\r?\n)+/),
 }));
 
 function terms(value) {
@@ -36,13 +33,14 @@ export function searchKnowledge(text) {
   const results = topics
     .filter(({ project, keywords }) => {
       const inProject = !projectFilter || project === projectFilter;
-      return keywords.test(query) && (inProject || wardrobe && keywords.test("гардероб"));
+      return inProject || wardrobe && keywords?.test("гардероб");
     })
-    .flatMap(({ chunks: [heading, ...paragraphs] }) => paragraphs.map((body) => {
-      const match = [...terms(body)];
+    .flatMap(({ keywords, chunks: [heading, ...paragraphs] }) => paragraphs.map((body) => {
+      const match = [...terms(keywords ? body : heading + " " + body)];
       const score = words.filter((word) => match.some((term) => term.startsWith(word.slice(0, -1)))).length;
-      return { chunk: heading + "\n" + body, score };
+      return { chunk: heading + "\n" + body, score, relevant: keywords?.test(query) ?? score > 0 };
     }))
+    .filter(({ relevant }) => relevant)
     .sort((left, right) => right.score - left.score)
     .slice(0, 4);
   return { aboutProduct, chunks: results.map(({ chunk }) => chunk) };

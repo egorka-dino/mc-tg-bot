@@ -6,6 +6,7 @@
   "scripts": {
     "start": "wrangler dev",
     "test": "node --test",
+    "kb:sync": "node scripts/kb-sync.js",
     "kb:check": "node scripts/kb-check.js"
   },
   "repository": {
