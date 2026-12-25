@@ -4,11 +4,12 @@ import article1 from "./launcher/mods.md";
 import article2 from "./launcher/play.md";
 import article3 from "./launcher/troubleshooting.md";
 import article4 from "./site/browser-play.md";
-import article5 from "./site/profile.md";
-import article6 from "./site/seed-server-world.md";
-import article7 from "./site/server-administration.md";
-import article8 from "./site/workshop-server.md";
-import article9 from "./site/workshop.md";
+import article5 from "./site/mob-builder.md";
+import article6 from "./site/profile.md";
+import article7 from "./site/seed-server-world.md";
+import article8 from "./site/server-administration.md";
+import article9 from "./site/workshop-server.md";
+import article10 from "./site/workshop.md";
 
 export default [
   ["launcher/install.md", article0],
@@ -16,9 +17,10 @@ export default [
   ["launcher/play.md", article2],
   ["launcher/troubleshooting.md", article3],
   ["site/browser-play.md", article4],
-  ["site/profile.md", article5],
-  ["site/seed-server-world.md", article6],
-  ["site/server-administration.md", article7],
-  ["site/workshop-server.md", article8],
-  ["site/workshop.md", article9],
+  ["site/mob-builder.md", article5],
+  ["site/profile.md", article6],
+  ["site/seed-server-world.md", article7],
+  ["site/server-administration.md", article8],
+  ["site/workshop-server.md", article9],
+  ["site/workshop.md", article10],
 ];
